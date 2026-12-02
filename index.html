@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.03-a">
+<meta name="app-version" content="2026.12.03-b">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -577,7 +577,6 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
     <h3>記一筆支出</h3>
     <div class="fl"><label>類別</label><div class="cp" id="cp"></div></div>
     <div class="fl"><label>金額</label><input type="number" id="fAmt" placeholder="0" inputmode="decimal" oninput="upTp()"></div>
-    <div class="fl" id="flItem"><label>項目</label><div class="cp2" id="items2"></div></div>
     <div class="fl"><label>付款方式</label><div class="cp2" id="cards2"></div></div>
     <div class="fl"><label>說明</label><input type="text" id="fDesc" placeholder="選填"></div>
     <div class="fl"><label>日期</label><input type="date" id="fDate"></div>
@@ -1450,18 +1449,11 @@ function openAdd(pc){
 }
 function pk(e){sel=decodeURIComponent(e.dataset.c);
   document.querySelectorAll('.cb').forEach(b=>b.classList.toggle('sel',b===e));
-  pick2=null;rItems2();}
+  pick2=null;}
 
-/* ── 項目（二層分類）── */
-function rItems2(){
-  const box=document.getElementById('items2');
-  const wrap=document.getElementById('flItem');
-  const list=(D.items||{})[sel]||[];
-  wrap.classList.toggle('off',!list.length);
-  box.innerHTML=list.map(t=>
-    `<button class="ch2 ${t===pick2?'sel':''}" onclick="pkItem('${encodeURIComponent(t)}')">${E(t)}</button>`).join('');
-}
-function pkItem(t){t=decodeURIComponent(t);pick2=(pick2===t)?null:t;rItems2();}
+/* 第二層分類已移除，保留空函式讓其他呼叫不出錯 */
+function rItems2(){}
+function pkItem(){}
 
 /* ── 編輯一筆（從明細／預算點 ✎）── */
 function openEdit(row){
