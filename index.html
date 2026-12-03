@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.03-b">
+<meta name="app-version" content="2026.12.04-a">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -411,6 +411,18 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
 .sb{border:1px solid var(--line);background:var(--card);color:var(--mute);border-radius:8px;
   padding:4px 10px;font-size:10px;font-weight:600;cursor:pointer;font-family:inherit;letter-spacing:.03em}
 .sb.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.cfil{display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;
+  padding:0 3px 12px;margin:-4px 0 0;scrollbar-width:none}
+.cfil::-webkit-scrollbar{display:none}
+.cf{flex:0 0 auto;display:flex;align-items:center;gap:5px;background:var(--card);
+  border:1px solid var(--line);border-radius:999px;padding:7px 13px;cursor:pointer;
+  font-family:inherit;font-size:12px;font-weight:600;color:var(--slate);
+  box-shadow:var(--sh);transition:background .12s,color .12s,border-color .12s}
+.cf b{font-size:11px;font-weight:700;color:var(--mute);letter-spacing:.02em}
+.cf.on{background:var(--ink2);border-color:var(--ink2);color:#fff}
+.cf.on b{color:rgba(255,255,255,.78)}
+.dr.pend{opacity:.55}
+.pdot{font-size:10px;color:var(--mute)}
 .ro{font-size:9px;color:var(--mute);background:#F1F7FD;border:1px solid var(--line);
   border-radius:6px;padding:2px 7px;letter-spacing:.04em;font-weight:500}
 </style>
@@ -492,6 +504,7 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
       <button class="sb" id="sb-amt" onclick="setSort('amt')">金額 ↓</button>
     </span>
   </div>
+  <div class="cfil" id="cfil"></div>
   <div class="dl" id="txs"><div class="emp">載入中</div></div>
 </div></div>
 
@@ -705,6 +718,7 @@ const isLocked=c=>Object.prototype.hasOwnProperty.call(LOCKED,c);
 let D={expenses:{},income:{rows:[],months:{}},assets:{accounts:[],totals:{}},
   budgets:{},invest:{rows:[],months:{},breakdown:{},divMonths:{}},bonus:{},years:[],amort:[],fixed:[],cards:{months:{},cards:[]},items:{},cardList:['現金']};
 let cm=new Date().getMonth()+1,pg='wallet',sel=null,c1,c2,c3,sortBy='date',openEnv=null;
+let catFil=null;   /* 明細頁的分類篩選，null = 全部 */
 const LSY='famBudgetYear';
 let terms=1,pick2=null,pickCard='現金',editRow=0;
 const PAYS=['現金','國泰 CUBE','Richart 台新','中國信託 老婆','中國信託 老公',
@@ -1222,21 +1236,49 @@ function setSort(m){sortBy=m;
   document.getElementById('sb-amt').classList.toggle('on',m==='amt');
   rDetail();}
 
+/* 類別名稱是「emoji 名稱」，用空白切才不會把 🛡️ 這種變體 emoji 切壞 */
+function cEmo(c){const s=String(c),i=s.indexOf(' ');return i>0?s.slice(0,i):s;}
+function cNam(c){const s=String(c),i=s.indexOf(' ');return i>0?s.slice(i+1).trim():s;}
+
+function setCatFil(c){
+  catFil=(catFil===c)?null:c;
+  rDetail();
+  document.getElementById('txs').scrollIntoView({block:'nearest'});
+}
+
 function rDetail(){
   const md=D.expenses[cm]||{},all=[];
   Object.keys(md).forEach(c=>md[c].items.forEach(i=>all.push(Object.assign({cat:c},i))));
-  if(sortBy==='amt')all.sort((a,b)=>b.amt-a.amt);
-  else all.sort((a,b)=>b.date.localeCompare(a.date));
-  document.getElementById('detCnt').textContent=all.length?`${all.length} 筆`:'';
+
+  /* ── 分類列（依金額大→小），點一下只看那一類 ── */
+  if(catFil&&!(catFil in md))catFil=null;
+  const cats=Object.keys(md).sort((a,b)=>md[b].total-md[a].total);
+  const sumAll=cats.reduce((s,c)=>s+md[c].total,0);
+  const fl=document.getElementById('cfil');
+  fl.style.display=cats.length>1?'flex':'none';
+  fl.innerHTML=cats.length>1?
+    `<button class="cf${catFil?'':' on'}" onclick="setCatFil(null)">全部 <b>${F2(sumAll)}</b></button>`+
+    cats.map(c=>`<button class="cf${catFil===c?' on':''}" onclick="setCatFil(${JSON.stringify(c).replace(/"/g,'&quot;')})">${
+      cEmo(c)} ${E(cNam(c))} <b>${F2(md[c].total)}</b></button>`).join(''):'';
+
+  const list=catFil?all.filter(t=>t.cat===catFil):all;
+  if(sortBy==='amt')list.sort((a,b)=>b.amt-a.amt);
+  else list.sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+
+  document.getElementById('detCnt').textContent=
+    list.length?(catFil?`${E(cNam(catFil))} · ${list.length} 筆 · ${F2(list.reduce((s,t)=>s+t.amt,0))}`
+                       :`${list.length} 筆`):'';
   const el=document.getElementById('txs');
-  if(!all.length){el.innerHTML='<div class="emp"><div class="ei">◌</div>本月尚無支出</div>';return;}
-  el.innerHTML=all.map(t=>`<div class="dr">
-    <span class="dr-i">${t.cat.slice(0,2)}</span>
-    <div class="dr-c"><div class="dr-t">${E(t.desc)||t.cat.slice(2).trim()}</div>
+  if(!list.length){el.innerHTML=`<div class="emp"><div class="ei">◌</div>${
+    catFil?'這個分類本月沒有支出':'本月尚無支出'}</div>`;return;}
+  el.innerHTML=list.map(t=>`<div class="dr${t.pend?' pend':''}">
+    <span class="dr-i">${cEmo(t.cat)}</span>
+    <div class="dr-c"><div class="dr-t">${E(t.desc)||E(cNam(t.cat))}</div>
       <div class="dr-m">${t.ro?(t.src||t.card||'自動帶入'):t.date} · ${
-        t.item?E(t.item):t.cat.slice(2).trim()}${t.card&&t.card!=='現金'&&!t.ro?' · '+E(t.card):''}</div></div>
+        t.item?E(t.item):E(cNam(t.cat))}${t.card&&t.card!=='現金'&&!t.ro?' · '+E(t.card):''}</div></div>
     <span class="dr-a out">−${F2(t.amt)}</span>
-    ${t.ro?`<span class="dr-x" style="opacity:.45">${
+    ${t.pend?'<span class="pdot">同步中</span>':
+      t.ro?`<span class="dr-x" style="opacity:.45">${
       t.src==='固定支出'?'🔁':t.card==='分期攤提'?'◷':'🛡️'}</span>`:
       `<button class="dr-x" onclick="openEdit(${t.row})">✎</button>
        <button class="dr-x" onclick="delEx(${t.row})">✕</button>`}</div>`).join('');
@@ -1539,9 +1581,32 @@ async function submitExp(){
       D.expenses=j.expenses;D.amort=j.amort||[];
       tst(`已分成 ${terms} 個月，每月 ${F(Math.round(a/terms))}`);
     }else{
-      j=await api({action:'addExpense',date:`${mo}/${dy}`,cat:sel,desc:d,amt:a,
-        card:pickCard,item:pick2||'',year:y});
-      D.expenses=j.expenses;tst(`已記錄 ${F(a)}`);
+      /* 先在畫面上記好、立刻關起來，真正的同步丟到背景跑。
+         支出記錄筆數越多、伺服器寫入越慢，不該讓人在這裡等。 */
+      const m=parseInt(mo,10);
+      const q={action:'addExpense',date:`${mo}/${dy}`,cat:sel,desc:d,amt:a,
+               card:pickCard,item:pick2||'',year:y};
+      const tmp={date:`${mo}/${dy}`,desc:d,amt:a,card:pickCard,item:pick2||'',
+                 row:0,pend:true,_k:'p'+Date.now()+Math.random()};
+      if(!D.expenses[m])D.expenses[m]={};
+      if(!D.expenses[m][sel])D.expenses[m][sel]={total:0,items:[]};
+      D.expenses[m][sel].total+=a;
+      D.expenses[m][sel].items.push(tmp);
+      syncCats();cm=m;rAll();cl('ovAdd');
+      tst(`已記錄 ${F(a)}`);
+      b.disabled=false;b.textContent='確認記錄';
+      api(q).then(r=>{
+        if(r&&r.expenses){D.expenses=r.expenses;syncCats();saveCache();rAll();}
+      }).catch(e=>{
+        const cc=(D.expenses[m]||{})[sel];
+        if(cc){
+          const i=cc.items.findIndex(x=>x._k===tmp._k);
+          if(i>-1){cc.items.splice(i,1);cc.total-=a;
+            if(!cc.items.length)delete D.expenses[m][sel];}
+        }
+        rAll();tst('沒存進去：'+e.message);
+      });
+      return;
     }
     saveCache();cm=parseInt(mo,10);rAll();cl('ovAdd');
   }catch(e){tst(e.message);}
