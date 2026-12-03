@@ -1,0 +1,1927 @@
+// ═══════════════════════════════════════════════════════════
+//  家庭開銷追蹤 — 統一 API
+//  部署：部署 → 新增部署作業 → 網頁應用程式
+//        執行身分：我 ｜ 存取權：任何人
+// ═══════════════════════════════════════════════════════════
+
+const SH_EXPENSE = '💰 支出記錄';
+const SH_INCOME  = '💰 收入記錄';
+const SH_ASSET   = '🏦 資產追蹤';
+const SH_CONFIG  = '⚙️ 設定';
+const SH_INVEST  = '💹 投資記錄';
+const SH_INSURE  = '🛡️ 保險月曆';   // 保險支出直接讀這張，不用再記帳
+const SH_AMORT   = '📅 分期攤提';    // 一次繳多個月的課程／費用，自動平均到每月
+const SH_BONUS   = '🎁 獎金明細';    // 績效獎金每月是什麼內容
+const SH_FIXED   = '🔁 固定支出';    // 車貸／訂閱／水電，每月自動出現
+const SH_CARD    = '💳 卡費對帳';    // 信用卡帳單 vs 記帳，抓漏記
+const SH_ITEM    = '🏷️ 項目分類';    // 類別底下的細項（二層分類）
+
+// ── 年度 ───────────────────────────────────────────────────
+// 2026 用原本的表名；其他年度用「表名 + 空格 + 年份」，
+// 例如「💰 收入記錄 2027」。找不到就退回原表。
+const BASE_YEAR = 2026;
+let   YEAR      = BASE_YEAR;          // 每次請求由 route() 設定
+
+// 某個年度如果有自己的試算表，ID 存在指令碼屬性 book_2027
+function yearBookId(y) {
+  try { return PropertiesService.getScriptProperties().getProperty('book_' + y) || ''; }
+  catch (e) { return ''; }
+}
+
+// 這個年度該讀哪一本試算表
+function bookFor(y) {
+  const id = yearBookId(y || YEAR);
+  if (!id) return SpreadsheetApp.getActiveSpreadsheet();
+  try { return SpreadsheetApp.openById(id); }
+  catch (e) { return SpreadsheetApp.getActiveSpreadsheet(); }   // 開不起來就退回本檔
+}
+
+function sheetFor(base) {
+  const own = yearBookId(YEAR);
+  if (own) {
+    // 該年度有獨立檔案 → 裡面用原本的表名，不加年份
+    const s = bookFor(YEAR).getSheetByName(base);
+    if (s) return s;
+  }
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (YEAR !== BASE_YEAR) {
+    const s = ss.getSheetByName(base + ' ' + YEAR);   // 還沒分檔 → 用後綴表
+    if (s) return s;
+  }
+  return ss.getSheetByName(base);
+}
+
+const CAT_MAP = {
+  '飲食':'🍽️ 飲食','居家開銷':'🏠 居家開銷','汽車':'🚗 汽車',
+  '娛樂血拼':'🛍️ 娛樂血拚','娛樂血拚':'🛍️ 娛樂血拚',
+  '看醫生':'🏥 看醫生','終身學習':'📚 終身學習','保險':'🛡️ 保險',
+  '小孩學習':'👶 小孩學習','網路訂閱':'📱 網路訂閱',
+  '小孩日用品':'🧸 小孩日用品','小孩用品':'🧸 小孩日用品',
+  '其他':'💬 其他','電話網路':'📱 網路訂閱',
+  '服飾':'🛍️ 娛樂血拚','教育':'📚 終身學習','醫療保健':'🏥 看醫生',
+  '露營':'🏕️ 露營','出國用':'✈️ 出國用','旅遊':'✈️ 旅遊','出國':'✈️ 出國',
+};
+
+// ── 新類別自動配圖示 ───────────────────────────────────────
+// 天天記帳開了新類別時，依名稱猜一個合適的 emoji，猜不到才用 💬
+const EMOJI_HINT = [
+  [/露營|野營|帳篷/, '🏕️'], [/出國|旅遊|旅行|機票|住宿/, '✈️'],
+  [/寵物|貓|狗/, '🐾'],     [/運動|健身|球/, '🏃'],
+  [/美容|美髮|指甲|保養/, '💅'], [/3C|電腦|手機|電子/, '💻'],
+  [/書|閱讀|文具/, '📚'],   [/禮物|紅包|禮金/, '🎁'],
+  [/咖啡|飲料|手搖/, '☕'], [/水電|瓦斯|房租|房貸/, '🏠'],
+  [/稅|規費/, '🧾'],        [/捐|香油|廟|宮/, '🙏'],
+  [/交通|停車|高鐵|火車|計程/, '🚆'], [/孩|童|嬰/, '👶'],
+];
+
+// 把類別名稱正規化成「emoji + 空格 + 名稱」
+function normCat(name) {
+  const t = String(name || '').trim();
+  if (!t) return t;
+  // 已經有 emoji 開頭
+  const m = t.match(/^(\S+)\s+(.+)$/);
+  if (m && !/^[\u4e00-\u9fa5A-Za-z0-9]/.test(m[1])) {
+    if (m[1] !== '💬') return t;              // 已有專屬圖示 → 不動
+    const guess = pickEmoji(m[2]);            // 💬 開頭 → 試著換成更貼切的
+    return guess ? guess + ' ' + m[2] : t;
+  }
+  const g = pickEmoji(t);
+  return (g || '💬') + ' ' + t;
+}
+
+function pickEmoji(name) {
+  for (let i = 0; i < EMOJI_HINT.length; i++)
+    if (EMOJI_HINT[i][0].test(name)) return EMOJI_HINT[i][1];
+  return '';
+}
+
+// ── 路由 ────────────────────────────────────────────────────
+function doGet(e)  { return route(e); }
+function doPost(e) { return route(e); }
+
+function route(e) {
+  const p = (e && e.parameter) || {};
+  const action = p.action || 'read';
+  // 年份：前端帶 year=2027 就讀 2027 的表，沒帶就用今年
+  const y = parseInt(p.year, 10);
+  YEAR = (y >= 2020 && y <= 2099) ? y : new Date().getFullYear();
+  try {
+    if (action === 'read')       return json(readAll(p.force === '1'));
+    if (action === 'addExpense') return json(addExpense(p));
+    if (action === 'delExpense') return json(delExpense(p));
+    if (action === 'setIncome')  return json(setIncome(p));
+    if (action === 'setAsset')   return json(setAsset(p));
+    if (action === 'setBudget')  return json(setBudget(p));
+    if (action === 'importCsv')  return json(importCsvRows(p));
+    if (action === 'addAmort')   return json(addAmort(p));
+    if (action === 'delAmort')   return json(delAmort(p));
+    if (action === 'addBonus')   return json(addBonus(p));
+    if (action === 'delBonus')   return json(delBonus(p));
+    if (action === 'addFixed')   return json(addFixed(p));
+    if (action === 'delFixed')   return json(delFixed(p));
+    if (action === 'setBill')    return json(setBill(p));
+    if (action === 'initExtras') return json(initExtras());
+    if (action === 'editExpense') return json(editExpense(p));
+    if (action === 'setPaid')     return json(setPaid(p));
+    return json({ error: '未知操作: ' + action });
+  } catch (err) {
+    return json({ error: err.message });
+  }
+}
+
+// 產生排序用 key：YYYYMMDD（F欄可能是 datetime 或 "2026/08" 文字）
+function sortKey(dateStr, ymCell) {
+  const d = String(dateStr).trim();               // "08/01"
+  if (!/^\d{2}\/\d{2}$/.test(d)) return '99999999';
+  const mmdd = d.replace('/', '');                // "0801"
+
+  let yyyy = '';
+  if (ymCell instanceof Date) {
+    yyyy = String(ymCell.getFullYear());
+  } else {
+    const t = String(ymCell || '');
+    const m = t.match(/(\d{4})/);
+    if (m) yyyy = m[1];
+  }
+  if (!yyyy) yyyy = String(new Date().getFullYear());
+  return yyyy + mmdd;                             // "20260801"
+}
+
+function json(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+// ── 讀取全部資料（含快取）──────────────────────────────────
+const CACHE_KEY = 'famBudgetV1';
+const CACHE_SEC = 300;   // 快取 5 分鐘
+
+function cacheKey() { return CACHE_KEY + '_' + YEAR; }
+
+function readAll(force) {
+  const cache = CacheService.getScriptCache();
+  if (!force) {
+    try {
+      const hit = cache.get(cacheKey());
+      if (hit) {
+        const o = JSON.parse(hit);
+        o.cached = true;
+        return o;
+      }
+    } catch (e) { /* 快取失效就重讀 */ }
+  }
+
+  const data = {
+    year:     YEAR,
+    years:    availableYears(),
+    expenses: allExpenses(),
+    income:   readIncome(),
+    assets:   readAssets(),
+    budgets:  readBudgets(),
+    invest:   readInvest(),
+    bonus:    readBonus(),
+    amort:    readAmortRows(),
+    fixed:    readFixed(),
+    items:    readItems(),
+    cardList: readCardList(),
+    ts: new Date().toISOString(),
+  };
+
+  // CacheService 單筆上限 100KB，超過就不存
+  try {
+    const str = JSON.stringify(data);
+    if (str.length < 95000) cache.put(cacheKey(), str, CACHE_SEC);
+  } catch (e) { /* 存不進去就算了 */ }
+
+  return data;
+}
+
+// 有哪些年度可選：基準年 + 所有「…… 20XX」的工作表年份
+function availableYears() {
+  const names = SpreadsheetApp.getActiveSpreadsheet().getSheets()
+    .map(function (s) { return s.getName(); });
+  const set = {};
+  set[BASE_YEAR] = true;
+  for (let i = 0; i < names.length; i++) {
+    const m = names[i].match(/\s(20\d{2})$/);
+    if (m) set[parseInt(m[1], 10)] = true;
+  }
+  // 已經分到獨立檔案的年度
+  try {
+    const props = PropertiesService.getScriptProperties().getProperties();
+    for (const k in props) {
+      const m = k.match(/^book_(20\d{2})$/);
+      if (m && props[k]) set[parseInt(m[1], 10)] = true;
+    }
+  } catch (e) {}
+  return Object.keys(set).map(Number).sort(function (a, b) { return a - b; });
+}
+
+// ── 你在 Google Sheets 手動改資料時，自動清掉 App 的快取 ──────
+// 這樣就不用每次都按 App 的 ↻
+function onEdit(e) {
+  try {
+    const name = e.range.getSheet().getName();
+    // 只有這些表會影響 App 顯示
+    const watched = [SH_EXPENSE, SH_INCOME, SH_ASSET, SH_CONFIG,
+                     SH_INVEST, SH_INSURE, SH_AMORT, SH_BONUS];
+    for (let i = 0; i < watched.length; i++) {
+      if (name === watched[i] || name.indexOf(watched[i] + ' ') === 0) {
+        bustCacheFast();
+        return;
+      }
+    }
+  } catch (err) { /* onEdit 不能讓它報錯 */ }
+}
+
+// 輕量版：不去掃工作表清單，直接清常見年度
+function bustCacheFast() {
+  try {
+    const c = CacheService.getScriptCache();
+    const y = new Date().getFullYear();
+    const keys = [CACHE_KEY];
+    for (let k = y - 2; k <= y + 2; k++) keys.push(CACHE_KEY + '_' + k);
+    c.removeAll(keys);
+  } catch (e) {}
+}
+
+// 資料異動後清快取（所有年度都清，避免切年看到舊的）
+function bustCache() {
+  try {
+    const c = CacheService.getScriptCache();
+    const ys = availableYears();
+    const keys = [CACHE_KEY];
+    for (let i = 0; i < ys.length; i++) keys.push(CACHE_KEY + '_' + ys[i]);
+    c.removeAll(keys);
+  } catch (e) {}
+}
+
+// 從 F 欄（年月）取出年份；F 可能是 datetime、"2026/08" 或空白
+function rowYear(ymCell) {
+  if (ymCell instanceof Date) return ymCell.getFullYear();
+  const m = String(ymCell || '').match(/(20\d{2})/);
+  return m ? parseInt(m[1], 10) : BASE_YEAR;   // 沒填年月的舊資料算基準年
+}
+
+// 支出：{ "7": { "🍽️ 飲食": {total, items:[{date,desc,amt,card,row}]} } }
+function readExpenses() {
+  const sh = sheetFor(SH_EXPENSE);
+  if (!sh) return {};
+  const last = sh.getLastRow();
+  if (last < 3) return {};
+
+  // 多讀 F 欄（年月）過濾年度，G 欄是項目（二層分類）
+  const rows = sh.getRange(3, 1, last - 2, 7).getValues();
+  const out = {};
+  for (let i = 0; i < rows.length; i++) {
+    const d = String(rows[i][0]).trim();
+    if (!/^\d{2}\/\d{2}$/.test(d)) continue;
+    if (rowYear(rows[i][5]) !== YEAR) continue;     // 只取當年度
+    const cat  = normCat(rows[i][1]);
+    const desc = String(rows[i][2]).trim();
+    const amt  = parseFloat(rows[i][3]);
+    const card = String(rows[i][4]).trim();
+    const item = String(rows[i][6] || '').trim();
+    if (!cat || isNaN(amt) || amt <= 0) continue;
+
+    const mk = String(parseInt(d.slice(0, 2), 10));
+    if (!out[mk]) out[mk] = {};
+    if (!out[mk][cat]) out[mk][cat] = { total: 0, items: [] };
+    out[mk][cat].total += amt;
+    out[mk][cat].items.push({ date: d, desc: desc, amt: amt, card: card,
+                              item: item, row: i + 3 });
+  }
+  for (const m in out)
+    for (const c in out[m])
+      out[m][c].items.sort(function (a, b) { return b.date.localeCompare(a.date); });
+  return out;
+}
+
+// ── 保險：直接讀「🛡️ 保險月曆」，不需要在天天記帳輸入 ──────────
+// 第 3 列是表頭（C=1月 … N=12月），第 4 列起是每張保單，
+// 讀到「月合計」或「各人年度保費小計」就停。
+function readInsurance() {
+  const sh = sheetFor(SH_INSURE);
+  if (!sh) return {};
+  const last = sh.getLastRow();
+  if (last < 4) return {};
+
+  const data = sh.getRange(4, 1, Math.min(last - 3, 40), 14).getValues();
+  const out = {};                       // { 月: [{desc, amt}] }
+
+  for (let i = 0; i < data.length; i++) {
+    const who  = String(data[i][0] || '').trim();
+    const item = String(data[i][1] || '').trim();
+    // 碰到統計區就停
+    if (who.indexOf('合計') > -1 || who.indexOf('小計') > -1 ||
+        who.indexOf('──') === 0) break;
+    if (!who && !item) continue;
+
+    const name = (who && item) ? (who + ' ' + item) : (who || item);
+    for (let m = 1; m <= 12; m++) {
+      const v = parseFloat(data[i][m + 1]);   // C欄=index2=1月
+      if (isNaN(v) || v <= 0) continue;
+      const mk = String(m);
+      if (!out[mk]) out[mk] = [];
+      out[mk].push({ desc: name, amt: v });
+    }
+  }
+  return out;
+}
+
+// 把保險月曆的金額「取代」掉支出記錄裡的 🛡️ 保險（避免重複計算）
+function mergeInsurance(exp) {
+  const ins = readInsurance();
+  for (const m in ins) {
+    const list = ins[m];
+    if (!list.length) continue;
+    let total = 0;
+    const items = [];
+    for (let i = 0; i < list.length; i++) {
+      total += list[i].amt;
+      items.push({
+        date: '—', desc: list[i].desc, amt: list[i].amt,
+        card: '保險月曆', row: 0, ro: true   // ro = 唯讀，App 不顯示刪除鈕
+      });
+    }
+    items.sort(function (a, b) { return b.amt - a.amt; });
+    if (!exp[m]) exp[m] = {};
+    exp[m]['🛡️ 保險'] = { total: total, items: items, ro: true };
+  }
+  return exp;
+}
+
+// ── 分期攤提：一次繳多個月的課程，平均攤到每個月 ─────────────
+// 「📅 分期攤提」欄位（第 3 列起）：
+//   A 項目  B 類別  C 總金額  D 起始年月(YYYY/MM)  E 期數  F 每月(自動)
+function readAmort() {
+  const sh = sheetFor(SH_AMORT);
+  if (!sh) return {};
+  const last = sh.getLastRow();
+  if (last < 3) return {};
+
+  const rows = sh.getRange(3, 1, last - 2, 5).getValues();
+  const out = {};                      // { 月: [{desc,cat,amt,note}] }
+
+  for (let i = 0; i < rows.length; i++) {
+    const name  = String(rows[i][0] || '').trim();
+    const cat   = String(rows[i][1] || '').trim();
+    const total = parseFloat(rows[i][2]);
+    const start = rows[i][3];
+    const terms = parseInt(rows[i][4], 10);
+    if (!name || !cat || isNaN(total) || total <= 0) continue;
+    if (!terms || terms < 1) continue;
+
+    // 起始年月：可以是日期，也可以是 "2026/9" 這種文字
+    let sy, sm;
+    if (start instanceof Date) { sy = start.getFullYear(); sm = start.getMonth() + 1; }
+    else {
+      const t = String(start || '').match(/(20\d{2})\D+(\d{1,2})/);
+      if (!t) continue;
+      sy = parseInt(t[1], 10); sm = parseInt(t[2], 10);
+    }
+
+    const per = Math.round(total / terms);
+    for (let k = 0; k < terms; k++) {
+      const mAbs = (sm - 1) + k;
+      const y = sy + Math.floor(mAbs / 12);
+      const m = (mAbs % 12) + 1;
+      if (y !== YEAR) continue;                 // 不是這一年就跳過
+      const mk = String(m);
+      if (!out[mk]) out[mk] = [];
+      out[mk].push({
+        desc: name + '（' + (k + 1) + '/' + terms + ' 期）',
+        cat: cat, amt: per
+      });
+    }
+  }
+  return out;
+}
+
+// 把攤提金額加進對應類別（這些不要再記進天天記帳，會重複）
+function mergeAmort(exp) {
+  const am = readAmort();
+  for (const m in am) {
+    const list = am[m];
+    if (!exp[m]) exp[m] = {};
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i].cat;
+      if (!exp[m][c]) exp[m][c] = { total: 0, items: [] };
+      exp[m][c].total += list[i].amt;
+      exp[m][c].items.push({
+        date: '◷', desc: list[i].desc, amt: list[i].amt,
+        card: '分期攤提', row: 0, ro: true
+      });
+    }
+  }
+  for (const m in exp)
+    for (const c in exp[m])
+      exp[m][c].items.sort(function (a, b) { return b.amt - a.amt; });
+  return exp;
+}
+
+// ══════════════════════════════════════════════════════════
+//  🔁 固定支出 — 車貸／訂閱／水電，設定一次每月自動出現
+//  欄位（第 3 列起）：A項目 B類別 C金額 D每月幾號 E付款方式
+//                    F起始年月 G結束年月(可空) H細項
+// ══════════════════════════════════════════════════════════
+function readFixed() {
+  const sh = sheetFor(SH_FIXED);
+  if (!sh) return [];
+  const last = sh.getLastRow();
+  if (last < 4) return [];
+  const rows = sh.getRange(4, 1, last - 3, 8).getValues();
+  const out = [];
+  for (let i = 0; i < rows.length; i++) {
+    const name = String(rows[i][0] || '').trim();
+    const cat  = String(rows[i][1] || '').trim();
+    const amt  = parseFloat(rows[i][2]);
+    if (!name || !cat || isNaN(amt) || amt <= 0) continue;
+    out.push({
+      row: i + 4, name: name, cat: cat, amt: amt,
+      day:  Math.min(28, Math.max(1, parseInt(rows[i][3], 10) || 1)),
+      card: String(rows[i][4] || '現金').trim(),
+      start: ym(rows[i][5]), end: ym(rows[i][6]),
+      item: String(rows[i][7] || '').trim()
+    });
+  }
+  return out;
+}
+
+// "2026/9" 或日期 → {y,m}；空白回 null
+function ym(v) {
+  if (v instanceof Date) return { y: v.getFullYear(), m: v.getMonth() + 1 };
+  const t = String(v || '').match(/(20\d{2})\D+(\d{1,2})/);
+  return t ? { y: parseInt(t[1], 10), m: parseInt(t[2], 10) } : null;
+}
+function absM(o) { return o ? o.y * 12 + o.m : null; }
+
+// 把固定支出灌進每個月（唯讀，不寫進支出記錄，所以不會重複）
+function mergeFixed(exp) {
+  const fx = readFixed();
+  if (!fx.length) return exp;
+  for (let m = 1; m <= 12; m++) {
+    const cur = YEAR * 12 + m;
+    for (let i = 0; i < fx.length; i++) {
+      const f = fx[i];
+      const a0 = absM(f.start), a1 = absM(f.end);
+      if (!a0 || cur < a0) continue;
+      if (a1 && cur > a1) continue;
+      const mk = String(m);
+      if (!exp[mk]) exp[mk] = {};
+      if (!exp[mk][f.cat]) exp[mk][f.cat] = { total: 0, items: [] };
+      exp[mk][f.cat].total += f.amt;
+      exp[mk][f.cat].items.push({
+        date: (m < 10 ? '0' + m : m) + '/' + (f.day < 10 ? '0' + f.day : f.day),
+        desc: f.name, amt: f.amt, card: f.card, item: f.item,
+        row: 0, ro: true, src: '固定支出'
+      });
+    }
+  }
+  for (const m in exp)
+    for (const c in exp[m])
+      exp[m][c].items.sort(function (a, b) { return b.amt - a.amt; });
+  return exp;
+}
+
+function fixedSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = sheetFor(SH_FIXED);
+  if (sh) return sh;
+  const name = (YEAR === BASE_YEAR) ? SH_FIXED : (SH_FIXED + ' ' + YEAR);
+  sh = ss.insertSheet(name);
+  sh.getRange('A1').setValue('🔁 固定支出 — 每個月都要付的，設定一次就會自動出現在每個月')
+    .setFontWeight('bold').setFontSize(13).setFontColor('#922B21');
+  sh.getRange('A2').setValue('💡 由理財網自動維護 ｜ 設定在這裡的，天天記帳就不要再記一次')
+    .setFontSize(10).setFontColor('#7F8C8D');
+  sh.getRange(3, 1, 1, 8).setValues([['項目', '類別', '金額', '每月幾號',
+    '付款方式', '起始年月', '結束年月（可空）', '細項']])
+    .setFontWeight('bold').setBackground('#922B21').setFontColor('#FFFFFF');
+  sh.setColumnWidth(1, 200); sh.setColumnWidth(2, 130); sh.setColumnWidth(5, 140);
+  sh.setColumnWidth(6, 110); sh.setColumnWidth(7, 140);
+  sh.setFrozenRows(3);
+  return sh;
+}
+
+function addFixed(p) {
+  const sh = fixedSheet();
+  const name = String(p.name || '').trim();
+  const cat  = String(p.cat || '').trim();
+  const amt  = parseFloat(p.amt);
+  const start = String(p.start || '').trim();
+  if (!name || !cat || isNaN(amt) || amt <= 0) throw new Error('資料不完整');
+  if (!/^20\d{2}\/\d{1,2}$/.test(start)) throw new Error('起始年月格式錯誤');
+
+  const r = Math.max(sh.getLastRow() + 1, 4);
+  sh.getRange(r, 1, 1, 8).setValues([[name, cat, amt,
+    parseInt(p.day, 10) || 1, String(p.card || '現金').trim(),
+    start, String(p.end || '').trim(), String(p.item || '').trim()]]);
+  sh.getRange(r, 3).setNumberFormat('#,##0');
+  sh.getRange(r, 6, 1, 2).setNumberFormat('@');
+  bustCache();
+  return { ok: true, fixed: readFixed(), expenses: allExpenses() };
+}
+
+function delFixed(p) {
+  const sh = sheetFor(SH_FIXED);
+  const r = parseInt(p.row, 10);
+  if (!sh || !r || r < 4) throw new Error('列號不正確');
+  sh.deleteRow(r);
+  bustCache();
+  return { ok: true, fixed: readFixed(), expenses: allExpenses() };
+}
+
+// ══════════════════════════════════════════════════════════
+//  💳 卡費對帳 — 帳單金額 vs 記帳金額，抓出漏記
+//  欄位（第 3 列起）：A年月(YYYY/MM) B卡別 C實際帳單 D繳款日 E備註
+// ══════════════════════════════════════════════════════════
+function cardSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = sheetFor(SH_CARD);
+  if (sh) return sh;
+  const name = (YEAR === BASE_YEAR) ? SH_CARD : (SH_CARD + ' ' + YEAR);
+  sh = ss.insertSheet(name);
+  sh.getRange('A1').setValue('💳 卡費對帳 — 收到帳單後填實際金額，跟記帳比對抓漏記')
+    .setFontWeight('bold').setFontSize(13).setFontColor('#1F618D');
+  sh.getRange('A2').setValue('💡 由理財網自動維護')
+    .setFontSize(10).setFontColor('#7F8C8D');
+  sh.getRange(3, 1, 1, 5).setValues([['年月', '卡別', '實際帳單金額', '繳款日', '備註']])
+    .setFontWeight('bold').setBackground('#1F618D').setFontColor('#FFFFFF');
+  sh.setColumnWidth(2, 160); sh.setColumnWidth(3, 130); sh.setColumnWidth(5, 220);
+  sh.setFrozenRows(3);
+  return sh;
+}
+
+// { months:{ "11": { "國泰cube": {book,bill,pay,note,row} } }, cards:[...] }
+function readCards() {
+  const exp = allExpenses();
+  const bills = {};
+  const sh = sheetFor(SH_CARD);
+  if (sh && sh.getLastRow() >= 4) {
+    const rows = sh.getRange(4, 1, sh.getLastRow() - 3, 6).getValues();
+    for (let i = 0; i < rows.length; i++) {
+      const o = ym(rows[i][0]);
+      const card = String(rows[i][1] || '').trim();
+      if (!o || o.y !== YEAR || !card) continue;
+      const k = String(o.m);
+      if (!bills[k]) bills[k] = {};
+      bills[k][card] = {
+        bill: parseFloat(rows[i][2]) || 0,
+        pay: (rows[i][3] instanceof Date)
+          ? Utilities.formatDate(rows[i][3], 'Asia/Taipei', 'MM/dd')
+          : String(rows[i][3] || ''),
+        note: String(rows[i][4] || ''),
+        paid: String(rows[i][5] || '').trim().toUpperCase() === 'Y',
+        row: i + 4
+      };
+    }
+  }
+
+  const out = {}, seen = {};
+  for (let m = 1; m <= 12; m++) {
+    const mk = String(m);
+    const src = exp[mk];
+    if (!src && !bills[mk]) continue;
+    out[mk] = {};
+    for (const c in (src || {})) {
+      const its = src[c].items || [];
+      for (let i = 0; i < its.length; i++) {
+        const card = String(its[i].card || '現金').trim() || '現金';
+        seen[card] = true;
+        if (!out[mk][card]) out[mk][card] = { book: 0, bill: 0, pay: '', note: '', paid: false, row: 0 };
+        out[mk][card].book += its[i].amt;
+      }
+    }
+    const b = bills[mk] || {};
+    for (const card in b) {
+      if (!out[mk][card]) out[mk][card] = { book: 0, bill: 0, pay: '', note: '', paid: false, row: 0 };
+      out[mk][card].bill = b[card].bill;
+      out[mk][card].pay  = b[card].pay;
+      out[mk][card].note = b[card].note;
+      out[mk][card].paid = b[card].paid;
+      out[mk][card].row  = b[card].row;
+      seen[card] = true;
+    }
+  }
+  return { months: out, cards: Object.keys(seen).sort() };
+}
+
+function setBill(p) {
+  const sh = cardSheet();
+  const m = parseInt(p.month, 10);
+  const card = String(p.card || '').trim();
+  const bill = parseFloat(p.bill);
+  if (!m || m < 1 || m > 12 || !card) throw new Error('資料不完整');
+  const ymStr = YEAR + '/' + (m < 10 ? '0' + m : m);
+
+  let r = 0;
+  const last = sh.getLastRow();
+  if (last >= 4) {
+    const rows = sh.getRange(4, 1, last - 3, 2).getValues();
+    for (let i = 0; i < rows.length; i++) {
+      const o = ym(rows[i][0]);
+      if (o && o.y === YEAR && o.m === m && String(rows[i][1]).trim() === card) {
+        r = i + 4; break;
+      }
+    }
+  }
+  if (!r) r = Math.max(last + 1, 4);
+  sh.getRange(r, 1, 1, 5).setValues([[ymStr, card, isNaN(bill) ? '' : bill,
+    String(p.pay || ''), String(p.note || '')]]);
+  sh.getRange(r, 1).setNumberFormat('@');
+  sh.getRange(r, 3).setNumberFormat('#,##0');
+  bustCache();
+  return { ok: true, cards: readCards() };
+}
+
+// ══════════════════════════════════════════════════════════
+//  🏷️ 項目分類 — 每個大類底下的細項（二層分類）
+//  欄位（第 3 列起）：A類別 B項目
+// ══════════════════════════════════════════════════════════
+var DEFAULT_ITEMS = [
+  ['🍽️ 飲食', '菜錢'], ['🍽️ 飲食', '外食'], ['🍽️ 飲食', '飲料'],
+  ['🍽️ 飲食', '大採購'], ['🍽️ 飲食', '零食點心'],
+  ['🚗 汽車', '加油'], ['🚗 汽車', '停車過路'], ['🚗 汽車', '保養維修'],
+  ['🚗 汽車', '稅金'], ['🚗 汽車', '洗車'],
+  ['👶 小孩學習', '學費'], ['👶 小孩學習', '註冊費'], ['👶 小孩學習', '補習'],
+  ['👶 小孩學習', '畫圖'], ['👶 小孩學習', '跳舞'], ['👶 小孩學習', '才藝其他'],
+  ['🏠 居家開銷', '水電瓦斯'], ['🏠 居家開銷', '日用品'], ['🏠 居家開銷', '家具家電'],
+  ['🧸 小孩日用品', '衣物'], ['🧸 小孩日用品', '尿布濕紙巾'], ['🧸 小孩日用品', '玩具'],
+  ['💬 其他', '人情紅包'], ['💬 其他', '廟裡贊助'], ['💬 其他', '節慶'],
+  ['🛍️ 娛樂血拚', '治裝'], ['🛍️ 娛樂血拚', '美容'], ['🛍️ 娛樂血拚', '旅遊'],
+  ['📱 網路訂閱', '電話費'], ['📱 網路訂閱', '串流訂閱'], ['📱 網路訂閱', '網路費'],
+  ['🚗 車貸', '車貸'], ['🛡️ 保險', '保費'],
+  ['🏥 看醫生', '門診'], ['🏥 看醫生', '藥費'], ['🏥 看醫生', '牙醫'],
+  ['📚 終身學習', '課程'], ['📚 終身學習', '書籍']
+];
+
+function itemSheet(create) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(SH_ITEM);
+  if (sh || !create) return sh;
+  sh = ss.insertSheet(SH_ITEM);
+  sh.getRange('A1').setValue('🏷️ 項目分類 — 大類底下的細項，記帳時可以再選一層')
+    .setFontWeight('bold').setFontSize(13).setFontColor('#6C3483');
+  sh.getRange('A2').setValue('💡 想加／改項目，直接在這張表編輯就好')
+    .setFontSize(10).setFontColor('#7F8C8D');
+  sh.getRange(3, 1, 1, 2).setValues([['類別', '項目']])
+    .setFontWeight('bold').setBackground('#6C3483').setFontColor('#FFFFFF');
+  sh.getRange(4, 1, DEFAULT_ITEMS.length, 2).setValues(DEFAULT_ITEMS);
+  sh.setColumnWidth(1, 160); sh.setColumnWidth(2, 180);
+  sh.setFrozenRows(3);
+  return sh;
+}
+
+// { "🍽️ 飲食": ["菜錢","外食",...], ... }
+function readItems() {
+  const sh = itemSheet(false);
+  const out = {};
+  if (!sh || sh.getLastRow() < 4) {
+    for (let i = 0; i < DEFAULT_ITEMS.length; i++) {
+      const c = DEFAULT_ITEMS[i][0];
+      if (!out[c]) out[c] = [];
+      out[c].push(DEFAULT_ITEMS[i][1]);
+    }
+    return out;
+  }
+  const rows = sh.getRange(4, 1, sh.getLastRow() - 3, 2).getValues();
+  for (let i = 0; i < rows.length; i++) {
+    const c = String(rows[i][0] || '').trim();
+    const t = String(rows[i][1] || '').trim();
+    if (!c || !t) continue;
+    if (!out[c]) out[c] = [];
+    out[c].push(t);
+  }
+  return out;
+}
+
+// 常用付款方式：從支出記錄的 E 欄蒐集，再補上預設
+function readCardList() {
+  const seen = {};
+  const sh = sheetFor(SH_EXPENSE);
+  if (sh && sh.getLastRow() >= 3) {
+    const v = sh.getRange(3, 5, sh.getLastRow() - 2, 1).getValues();
+    for (let i = 0; i < v.length; i++) {
+      const t = String(v[i][0] || '').trim();
+      if (t) seen[t] = (seen[t] || 0) + 1;
+    }
+  }
+  const fx = readFixed();
+  for (let i = 0; i < fx.length; i++) seen[fx[i].card] = (seen[fx[i].card] || 0) + 1;
+  const DEF = ['現金', '國泰 CUBE', 'Richart 台新', '中國信託 老婆', '中國信託 老公',
+               '轉帳 台新', '轉帳 國泰', '轉帳 華南'];
+  const out = DEF.slice();
+  const extra = Object.keys(seen).filter(function (c) { return DEF.indexOf(c) < 0; })
+    .sort(function (a, b) { return seen[b] - seen[a]; });
+  return out.concat(extra);
+}
+
+// 支出的完整組合：記帳 + 保險 + 分期攤提 + 固定支出
+function allExpenses() {
+  return mergeFixed(mergeAmort(mergeInsurance(readExpenses())));
+}
+
+// ── 從 App 新增／刪除分期攤提 ───────────────────────────────
+// 沒有「📅 分期攤提」就自動建一張，使用者完全不用碰 Google Sheets
+function amortSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = sheetFor(SH_AMORT);
+  if (sh) return sh;
+  const name = (YEAR === BASE_YEAR) ? SH_AMORT : (SH_AMORT + ' ' + YEAR);
+  sh = ss.insertSheet(name);
+  sh.getRange('A1').setValue('📅 分期攤提 — 一次繳多個月的課程／費用，自動平均到每一個月')
+    .setFontWeight('bold').setFontSize(13).setFontColor('#1B4F72');
+  sh.getRange('A2').setValue('💡 這張表由理財網自動維護，不用手動輸入')
+    .setFontSize(10).setFontColor('#7F8C8D');
+  sh.getRange(3, 1, 1, 6)
+    .setValues([['項目', '類別', '總金額', '起始年月', '期數（幾個月）', '每月攤提']])
+    .setFontWeight('bold').setBackground('#1B4F72').setFontColor('#FFFFFF');
+  sh.setColumnWidth(1, 220); sh.setColumnWidth(2, 130); sh.setColumnWidth(4, 110);
+  sh.setColumnWidth(5, 120); sh.setColumnWidth(6, 100);
+  sh.setFrozenRows(3);
+  return sh;
+}
+
+// 把資料往上收攏到第 4 列，並清掉空列殘留的公式
+// （舊版建表時先鋪了 F4:F60 的公式，害 getLastRow 變成 60，新資料就掉到第 61 列）
+function tidyAmort(sh) {
+  const last = sh.getLastRow();
+  if (last < 4) return 0;
+  const data = sh.getRange(4, 1, last - 3, 5).getValues();
+  const keep = [];
+  for (let i = 0; i < data.length; i++) {
+    const name = String(data[i][0] || '').trim();
+    const total = parseFloat(data[i][2]);
+    if (!name || isNaN(total) || total <= 0) continue;
+    let st = data[i][3];
+    if (st instanceof Date) st = st.getFullYear() + '/' + (st.getMonth() + 1);
+    keep.push([name, String(data[i][1] || '').trim(), total,
+               String(st || '').trim(), parseInt(data[i][4], 10) || 1]);
+  }
+
+  // 整個資料區（含 F 欄殘留公式）全部清掉，再從第 4 列寫回
+  sh.getRange(4, 1, last - 3, 6).clearContent();
+  if (!keep.length) return 0;
+
+  sh.getRange(4, 1, keep.length, 5).setValues(keep);
+  sh.getRange(4, 3, keep.length, 1).setNumberFormat('#,##0');
+  sh.getRange(4, 4, keep.length, 1).setNumberFormat('@');
+  for (let i = 0; i < keep.length; i++) {
+    const r = i + 4;
+    sh.getRange(r, 6).setFormula('=ROUND(C' + r + '/E' + r + ',0)')
+      .setNumberFormat('#,##0').setFontWeight('bold').setFontColor('#1B4F72');
+  }
+  return keep.length;
+}
+
+function addAmort(p) {
+  const sh = amortSheet();
+  const name  = String(p.name || '').trim();
+  const cat   = String(p.cat || '').trim();
+  const total = parseFloat(p.total);
+  const terms = parseInt(p.terms, 10);
+  const start = String(p.start || '').trim();          // "2026/9"
+  if (!name || !cat || isNaN(total) || total <= 0 || !terms || terms < 2)
+    throw new Error('資料不完整');
+  if (!/^20\d{2}\/\d{1,2}$/.test(start)) throw new Error('起始年月格式錯誤');
+
+  const n = tidyAmort(sh);          // 先收攏，新的一定接在資料正下方
+  const r = n + 4;
+  sh.getRange(r, 1, 1, 5).setValues([[name, cat, total, start, terms]]);
+  sh.getRange(r, 3).setNumberFormat('#,##0');
+  sh.getRange(r, 4).setNumberFormat('@').setValue(start);
+  sh.getRange(r, 6).setFormula('=ROUND(C' + r + '/E' + r + ',0)')
+    .setNumberFormat('#,##0').setFontWeight('bold').setFontColor('#1B4F72');
+
+  bustCache();
+  return { ok: true, expenses: allExpenses(), amort: readAmortRows() };
+}
+
+function delAmort(p) {
+  const sh = sheetFor(SH_AMORT);
+  const r = parseInt(p.row, 10);
+  if (!sh || !r || r < 4) throw new Error('列號不正確');
+  sh.getRange(r, 1, 1, 6).clearContent();
+  tidyAmort(sh);
+  bustCache();
+  return { ok: true, expenses: allExpenses(), amort: readAmortRows() };
+}
+
+// 選單：手動整理一次（修掉舊資料掉到第 61 列的狀況）
+function tidyAmortSheets() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ui = SpreadsheetApp.getUi();
+  const out = [];
+  const sheets = ss.getSheets().filter(function (s) {
+    const n = s.getName();
+    return n === SH_AMORT || n.indexOf(SH_AMORT + ' ') === 0;
+  });
+  for (let i = 0; i < sheets.length; i++) {
+    const n = tidyAmort(sheets[i]);
+    out.push(sheets[i].getName() + '：' + n + ' 筆，已收攏到第 4 列起');
+  }
+  bustCache();
+  ui.alert(out.length ? '完成\n\n' + out.join('\n') : '找不到分期攤提工作表');
+}
+
+// 給 App 管理用：列出攤提設定（含列號）
+function readAmortRows() {
+  const sh = sheetFor(SH_AMORT);
+  if (!sh) return [];
+  const last = sh.getLastRow();
+  if (last < 4) return [];
+  const rows = sh.getRange(4, 1, last - 3, 5).getValues();
+  const out = [];
+  for (let i = 0; i < rows.length; i++) {
+    const name = String(rows[i][0] || '').trim();
+    const total = parseFloat(rows[i][2]);
+    const terms = parseInt(rows[i][4], 10);
+    if (!name || isNaN(total)) continue;
+    out.push({
+      row: i + 4, name: name, cat: String(rows[i][1] || '').trim(),
+      total: total,
+      start: (rows[i][3] instanceof Date)
+        ? (rows[i][3].getFullYear() + '/' + (rows[i][3].getMonth() + 1))
+        : String(rows[i][3] || ''),
+      terms: terms || 1,
+      per: terms ? Math.round(total / terms) : total
+    });
+  }
+  return out;
+}
+
+// ── 從 App 新增／刪除獎金說明 ───────────────────────────────
+function bonusSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = sheetFor(SH_BONUS);
+  if (sh) return sh;
+  const name = (YEAR === BASE_YEAR) ? SH_BONUS : (SH_BONUS + ' ' + YEAR);
+  sh = ss.insertSheet(name);
+  sh.getRange('A1').setValue('🎁 獎金明細 — 記下每個月的績效獎金是什麼內容')
+    .setFontWeight('bold').setFontSize(13).setFontColor('#B9770E');
+  sh.getRange('A2').setValue('💡 這張表由理財網自動維護，不用手動輸入')
+    .setFontSize(10).setFontColor('#7F8C8D');
+  sh.getRange(3, 1, 1, 3).setValues([['月份', '獎金內容', '金額']])
+    .setFontWeight('bold').setBackground('#B9770E').setFontColor('#FFFFFF');
+  sh.setColumnWidth(1, 70); sh.setColumnWidth(2, 330); sh.setColumnWidth(3, 110);
+  sh.setFrozenRows(3);
+  return sh;
+}
+
+function addBonus(p) {
+  const sh = bonusSheet();
+  const m = parseInt(p.month, 10);
+  const desc = String(p.desc || '').trim();
+  const amt = parseFloat(p.amt);
+  if (!m || m < 1 || m > 12) throw new Error('月份不正確');
+  if (!desc) throw new Error('請填獎金內容');
+  const r = Math.max(sh.getLastRow() + 1, 4);
+  sh.getRange(r, 1, 1, 3).setValues([[m, desc, isNaN(amt) ? '' : amt]]);
+  sh.getRange(r, 3).setNumberFormat('#,##0');
+  bustCache();
+  return { ok: true, bonus: readBonus() };
+}
+
+function delBonus(p) {
+  const sh = sheetFor(SH_BONUS);
+  const r = parseInt(p.row, 10);
+  if (!sh || !r || r < 4) throw new Error('列號不正確');
+  sh.deleteRow(r);
+  bustCache();
+  return { ok: true, bonus: readBonus() };
+}
+
+// ── 獎金明細：績效獎金每個月是什麼內容 ───────────────────────
+// 「🎁 獎金明細」欄位（第 3 列起）：A 月份(1-12)  B 項目/說明  C 金額
+function readBonus() {
+  const sh = sheetFor(SH_BONUS);
+  if (!sh) return {};
+  const last = sh.getLastRow();
+  if (last < 3) return {};
+
+  const rows = sh.getRange(3, 1, last - 2, 3).getValues();
+  const out = {};                     // { 月: [{desc, amt}] }
+  for (let i = 0; i < rows.length; i++) {
+    const m    = parseInt(rows[i][0], 10);
+    const desc = String(rows[i][1] || '').trim();
+    const amt  = parseFloat(rows[i][2]);
+    if (!m || m < 1 || m > 12) continue;
+    if (!desc && (isNaN(amt) || !amt)) continue;
+    const mk = String(m);
+    if (!out[mk]) out[mk] = [];
+    out[mk].push({ desc: desc || '（未填說明）', amt: isNaN(amt) ? 0 : amt, row: i + 3 });
+  }
+  return out;
+}
+
+// 收入：{ rows:[{name,type,row,values:{1:x,...}}], months:{1:總額,...} }
+function readIncome() {
+  const sh = sheetFor(SH_INCOME);
+  if (!sh) return { rows: [], months: {} };
+  const last = sh.getLastRow();
+  const data = sh.getRange(3, 1, last - 2, 14).getValues();
+
+  const rows = [], months = {};
+  let stop = false;
+  for (let i = 0; i < data.length; i++) {
+    const name = String(data[i][0]).trim();
+    // 遇到「月收支摘要」以下全部不算（那是統計區，會重複計算）
+    if (name.indexOf('月收支摘要') > -1) stop = true;
+    if (stop) continue;
+    if (!name || name.indexOf('──') === 0 || name === '收入類別') continue;
+    if (name.indexOf('合計') > -1 || name.indexOf('總計') > -1) continue;
+
+    const values = {};
+    for (let m = 1; m <= 12; m++) {
+      const v = parseFloat(data[i][m + 1]);
+      if (!isNaN(v) && v !== 0) {
+        values[m] = v;
+        months[m] = (months[m] || 0) + v;
+      }
+    }
+    rows.push({
+      name: name,
+      type: String(data[i][1]).trim(),
+      row: i + 3,
+      values: values,
+      isSub: name.indexOf('└') > -1,
+    });
+  }
+  return { rows: rows, months: months };
+}
+
+// 資產：{ accounts:[{name,owner,row,values:{}}], totals:{1:x,...} }
+function readAssets() {
+  const sh = sheetFor(SH_ASSET);
+  if (!sh) return { accounts: [], totals: {} };
+  const data = sh.getRange(3, 1, 20, 14).getValues();
+
+  const accounts = [], totals = {};
+  let done = false;
+  for (let i = 0; i < data.length; i++) {
+    const name = String(data[i][0]).trim();
+    // 讀到「月存款率分析」以下就停（那是統計區）
+    if (name.indexOf('存款率分析') > -1) done = true;
+    if (done) continue;
+    if (!name || name === '帳戶') continue;
+    if (name.indexOf('總資產') > -1) {
+      for (let m = 1; m <= 12; m++) {
+        const v = parseFloat(data[i][m + 1]);
+        if (!isNaN(v) && v !== 0) totals[m] = v;
+      }
+      continue;
+    }
+    const values = {};
+    for (let m = 1; m <= 12; m++) {
+      const v = parseFloat(data[i][m + 1]);
+      if (!isNaN(v) && v !== 0) values[m] = v;
+    }
+    accounts.push({ name: name, owner: String(data[i][1]).trim(), row: i + 3, values: values });
+  }
+  return { accounts: accounts, totals: totals };
+}
+
+// 預算：{ "🍽️ 飲食": 20000, ... }
+function readBudgets() {
+  const sh = sheetFor(SH_CONFIG);
+  if (!sh) return {};
+  // 放寬到 20 列，之後在 ⚙️ 設定 新增類別（例如 🚗 車貸）不用再改程式
+  const last = Math.max(sh.getLastRow(), 3);
+  const n = Math.min(20, last - 2);
+  const data = sh.getRange(3, 1, n, 2).getValues();
+  const out = {};
+  for (let i = 0; i < data.length; i++) {
+    const raw = String(data[i][0]).trim();
+    const val = parseFloat(data[i][1]);
+    // 遇到統計區或說明文字就停
+    if (raw.indexOf('合計') > -1 || raw.indexOf('總計') > -1) break;
+    if (raw && !isNaN(val)) out[normCat(raw)] = val;
+  }
+  return out;
+}
+
+// 投資記錄：{ rows, months（自己出的錢）, breakdown, divMonths（股利再投入）}
+function readInvest() {
+  const sh = sheetFor(SH_INVEST);
+  const empty = { rows: [], months: {}, breakdown: {}, divMonths: {} };
+  if (!sh) return empty;
+  const last = Math.min(sh.getLastRow(), 45);
+  if (last < 6) return empty;
+  const data = sh.getRange(4, 1, last - 3, 15).getValues();
+
+  const rows = [], months = {}, breakdown = {}, divMonths = {};
+  let group = '自己出的錢';
+
+  for (let i = 0; i < data.length; i++) {
+    const raw = String(data[i][0]).replace(/\n/g, ' ').trim();
+    const src = String(data[i][1]).trim();
+    if (!raw || raw === '投資標的') continue;
+
+    // 分隔線 → 切換群組
+    if (raw.indexOf('──') > -1) {
+      group = raw.replace(/──/g, '').replace(/💳|👶|📈/g, '').trim();
+      continue;
+    }
+
+    // 排除：小計／總計／實際花費
+    if (raw.indexOf('小計') > -1 || raw.indexOf('總計') > -1 || raw.indexOf('實際花費') > -1) continue;
+    // 排除：美股 USD 原始輸入列（後面 TWD 列才是換算後金額）
+    if (raw.indexOf('(USD輸入)') > -1 || raw.indexOf('股利(USD)') > -1) continue;
+    if (src === '💵 USD') continue;
+    // 排除：空白自訂標的
+    if (raw.indexOf('（空白）') > -1) continue;
+
+    // 判斷是否為「股利再投入」（不是自己出的錢）
+    const isDiv = (src === '📈 股利') || (raw.indexOf('股利→加碼') > -1) || (group.indexOf('股利') > -1);
+
+    const values = {};
+    let has = false;
+    for (let m = 1; m <= 12; m++) {
+      const v = parseFloat(data[i][m + 1]);
+      if (!isNaN(v) && v !== 0) {
+        values[m] = v;
+        has = true;
+        if (isDiv) {
+          divMonths[m] = (divMonths[m] || 0) + v;      // 股利另計
+        } else {
+          months[m] = (months[m] || 0) + v;             // 只算自己出的錢
+          if (!breakdown[m]) breakdown[m] = {};
+          breakdown[m][group] = (breakdown[m][group] || 0) + v;
+        }
+      }
+    }
+    if (!has) continue;
+    rows.push({ name: raw, src: group, row: i + 4, values: values, isDiv: isDiv });
+  }
+  return { rows: rows, months: months, breakdown: breakdown, divMonths: divMonths };
+}
+
+// ── 新增一筆支出 ────────────────────────────────────────────
+function addExpense(p) {
+  const sh = sheetFor(SH_EXPENSE);
+  if (!sh) throw new Error('找不到支出記錄工作表');
+
+  const date = p.date;                       // MM/DD
+  const cat  = p.cat;                        // 🍽️ 飲食
+  const desc = p.desc || '';
+  const amt  = parseFloat(p.amt);
+  const card = p.card || '現金';
+  const item = String(p.item || '').trim();          // 二層分類的「項目」
+  if (!/^\d{2}\/\d{2}$/.test(date)) throw new Error('日期格式錯誤');
+  if (!cat || isNaN(amt) || amt <= 0)  throw new Error('資料不完整');
+
+  const yr = p.year || new Date().getFullYear();
+
+  // 讀出全部，加入新筆後整體重新排序
+  const last = sh.getLastRow();
+  const all = [];
+  if (last >= 3) {
+    const old = sh.getRange(3, 1, last - 2, 7).getValues();
+    for (let i = 0; i < old.length; i++) {
+      if (/^\d{2}\/\d{2}$/.test(String(old[i][0]).trim())) all.push(old[i]);
+    }
+  }
+  all.push([date, cat, desc, amt, card, yr + '/' + date.slice(0, 2), item]);
+  all.sort(function (a, b) {
+    return sortKey(a[0], a[5]).localeCompare(sortKey(b[0], b[5]));
+  });
+
+  if (last >= 3) sh.getRange(3, 1, last - 2, 7).clearContent();
+  sh.getRange(3, 1, all.length, 1).setNumberFormat('@');
+  sh.getRange(3, 1, all.length, 7).setValues(all);
+  sh.getRange(2, 7).setValue('項目').setFontWeight('bold');
+  SpreadsheetApp.flush();
+  bustCache();
+  return { ok: true, expenses: allExpenses() };
+}
+
+// ── 編輯一筆支出 ────────────────────────────────────────────
+function editExpense(p) {
+  const sh = sheetFor(SH_EXPENSE);
+  const row = parseInt(p.row, 10);
+  if (!sh || !row || row < 3) throw new Error('列號錯誤');
+
+  const date = String(p.date || '').trim();
+  const cat  = String(p.cat || '').trim();
+  const amt  = parseFloat(p.amt);
+  if (!/^\d{2}\/\d{2}$/.test(date)) throw new Error('日期格式錯誤');
+  if (!cat || isNaN(amt) || amt <= 0) throw new Error('資料不完整');
+
+  const y = parseInt(p.year, 10) || YEAR;
+  sh.getRange(row, 1, 1, 7).setValues([[date, cat, String(p.desc || ''), amt,
+    String(p.card || '現金'), y + '/' + date.slice(0, 2), String(p.item || '')]]);
+  sh.getRange(row, 1).setNumberFormat('@');
+  sh.getRange(row, 6).setNumberFormat('@');
+  SpreadsheetApp.flush();
+  bustCache();
+  return { ok: true, expenses: allExpenses() };
+}
+
+// ── 標記卡費已繳／未繳 ──────────────────────────────────────
+function setPaid(p) {
+  const sh = cardSheet();
+  const m = parseInt(p.month, 10);
+  const card = String(p.card || '').trim();
+  if (!m || !card) throw new Error('資料不完整');
+  const last = sh.getLastRow();
+  let r = 0;
+  if (last >= 4) {
+    const rows = sh.getRange(4, 1, last - 3, 2).getValues();
+    for (let i = 0; i < rows.length; i++) {
+      const o = ym(rows[i][0]);
+      if (o && o.y === YEAR && o.m === m && String(rows[i][1]).trim() === card) { r = i + 4; break; }
+    }
+  }
+  if (!r) {
+    r = Math.max(last + 1, 4);
+    sh.getRange(r, 1, 1, 2).setValues([[YEAR + '/' + (m < 10 ? '0' + m : m), card]]);
+    sh.getRange(r, 1).setNumberFormat('@');
+  }
+  sh.getRange(r, 6).setValue(p.paid === '1' || p.paid === true ? 'Y' : '');
+  sh.getRange(3, 6).setValue('已繳').setFontWeight('bold')
+    .setBackground('#1F618D').setFontColor('#FFFFFF');
+  bustCache();
+  return { ok: true, cards: readCards() };
+}
+
+// ── 刪除一筆支出 ────────────────────────────────────────────
+function delExpense(p) {
+  const sh = sheetFor(SH_EXPENSE);
+  const row = parseInt(p.row, 10);
+  if (!row || row < 3) throw new Error('列號錯誤');
+  sh.deleteRow(row);
+  SpreadsheetApp.flush();
+  bustCache();
+  return { ok: true, expenses: allExpenses() };
+}
+
+// ── 設定收入（某類別某月）──────────────────────────────────
+function setIncome(p) {
+  const sh = sheetFor(SH_INCOME);
+  const row   = parseInt(p.row, 10);
+  const month = parseInt(p.month, 10);
+  const val   = p.value === '' ? '' : parseFloat(p.value);
+  if (!row || month < 1 || month > 12) throw new Error('參數錯誤');
+  sh.getRange(row, month + 2).setValue(val);
+  SpreadsheetApp.flush();
+  bustCache();
+  return { ok: true, income: readIncome() };
+}
+
+// ── 設定資產（某帳戶某月）──────────────────────────────────
+function setAsset(p) {
+  const sh = sheetFor(SH_ASSET);
+  const row   = parseInt(p.row, 10);
+  const month = parseInt(p.month, 10);
+  const val   = p.value === '' ? '' : parseFloat(p.value);
+  if (!row || month < 1 || month > 12) throw new Error('參數錯誤');
+  sh.getRange(row, month + 2).setValue(val);
+  SpreadsheetApp.flush();
+  bustCache();
+  return { ok: true, assets: readAssets() };
+}
+
+// ── 設定預算 ────────────────────────────────────────────────
+function setBudget(p) {
+  const sh = sheetFor(SH_CONFIG);
+  const data = sh.getRange(3, 1, 11, 1).getValues();
+  const cat = p.cat, val = parseFloat(p.value);
+  for (let i = 0; i < data.length; i++) {
+    if (String(data[i][0]).trim() === cat) {
+      sh.getRange(i + 3, 2).setValue(val);
+      SpreadsheetApp.flush();
+      bustCache();
+      return { ok: true, budgets: readBudgets() };
+    }
+  }
+  throw new Error('找不到類別: ' + cat);
+}
+
+// ── 批次匯入 CSV（rows JSON）───────────────────────────────
+function importCsvRows(p) {
+  const sh = sheetFor(SH_EXPENSE);
+  const rows = JSON.parse(p.rows || '[]');   // [[date,cat,desc,amt,card,yearMo],...]
+  if (!rows.length) throw new Error('沒有資料');
+
+  const months = {};
+  for (let i = 0; i < rows.length; i++) months[rows[i][0].slice(0, 2)] = 1;
+
+  const last = sh.getLastRow();
+  const keep = [];
+  if (last >= 3) {
+    const old = sh.getRange(3, 1, last - 2, 6).getValues();
+    for (let r = 0; r < old.length; r++) {
+      const v = String(old[r][0]).trim();
+      if (!/^\d{2}\/\d{2}$/.test(v)) continue;
+      if (months[v.slice(0, 2)]) continue;
+      keep.push(old[r]);
+    }
+  }
+  const merged = keep.concat(rows);
+  merged.sort(function (a, b) {
+    return sortKey(a[0], a[5]).localeCompare(sortKey(b[0], b[5]));
+  });
+  if (last >= 3) sh.getRange(3, 1, last - 2, 6).clearContent();
+  if (merged.length) {
+    sh.getRange(3, 1, merged.length, 1).setNumberFormat('@');
+    sh.getRange(3, 1, merged.length, 6).setValues(merged);
+  }
+  SpreadsheetApp.flush();
+  bustCache();
+  return { ok: true, count: rows.length, expenses: readExpenses() };
+}
+
+// ═══════════════════════════════════════════════════════════
+//  側邊欄 CSV 匯入（保留原功能）
+// ═══════════════════════════════════════════════════════════
+function onOpen() {
+  SpreadsheetApp.getUi()
+    .createMenu('🧰 理財網工具')
+    .addItem('整理支出排序', 'resortExpenses')
+    .addItem('整理分期攤提', 'tidyAmortSheets')
+    .addSeparator()
+    .addItem('⑥ 建立固定支出／卡費對帳／項目分類', 'initExtrasUI')
+    .addItem('⑦ 把某年度分成獨立檔案', 'splitYearToFile')
+    .addItem('　 查看年度檔案設定', 'showYearBooks')
+    .addSeparator()
+    .addItem('匯入 CSV（舊資料備用）', 'showImportDialog')
+    .addSeparator()
+    .addItem('清除支出記錄裡的保險', 'purgeInsuranceRows')
+    .addSeparator()
+    .addItem('① 建立分期攤提／獎金明細', 'setupExtraSheets')
+    .addItem('② 新增政府補助收入欄', 'setupSubsidyRows')
+    .addItem('③ 建立 2027 年度工作表', 'setupNextYear')
+    .addItem('④ 補回年度表缺的公式', 'fixYearFormulas')
+    .addSeparator()
+    .addItem('⑤ 年度總覽改讀支出記錄', 'rewireYearOverview')
+    .addToUi();
+}
+
+// ═══ ⑥ 一次建立三張新表 ══════════════════════════════════
+function initExtras() {
+  fixedSheet(); cardSheet(); itemSheet(true);
+  // 支出記錄補上 G 欄標題
+  const ex = sheetFor(SH_EXPENSE);
+  if (ex && !String(ex.getRange(2, 7).getValue() || '').trim())
+    ex.getRange(2, 7).setValue('項目').setFontWeight('bold');
+  bustCache();
+  return { ok: true, items: readItems(), fixed: readFixed(), cards: readCards() };
+}
+function initExtrasUI() {
+  initExtras();
+  SpreadsheetApp.getUi().alert('完成',
+    '已建立／確認三張表：\n' +
+    '　🔁 固定支出 — 車貸、訂閱、水電設定一次，每月自動出現\n' +
+    '　💳 卡費對帳 — 填帳單金額比對記帳，抓漏記\n' +
+    '　🏷️ 項目分類 — 大類底下的細項（已放好常用的）\n\n' +
+    '另外在「💰 支出記錄」加了 G 欄「項目」。\n' +
+    '這些都可以直接在理財網操作，不用回來這裡編輯。',
+    SpreadsheetApp.getUi().ButtonSet.OK);
+}
+
+// ═══ ⑦ 把某個年度搬到獨立的試算表檔案 ═══════════════════════
+// 做完之後：理財網右上角切到該年度，就會自動讀新檔案，你完全無感。
+function splitYearToFile() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ui = SpreadsheetApp.getUi();
+
+  const ans = ui.prompt('分成獨立檔案',
+    '要把哪一年搬出去？（例如 2027）\n\n' +
+    '會新建一份「' + ss.getName() + ' 2027」，\n' +
+    '把這裡的「…… 2027」工作表搬過去並改回原本的名字，\n' +
+    '另外幫那一年開一張空的「' + SH_EXPENSE + '」。\n\n' +
+    '原檔案的 2026 資料完全不動。',
+    ui.ButtonSet.OK_CANCEL);
+  if (ans.getSelectedButton() !== ui.Button.OK) return;
+
+  const y = parseInt(String(ans.getResponseText()).trim(), 10);
+  if (!(y >= 2020 && y <= 2099)) { ui.alert('年份請輸入像 2027 這樣的四位數。'); return; }
+  if (y === BASE_YEAR) { ui.alert(BASE_YEAR + ' 是這份檔案本身，不能搬出去。'); return; }
+  if (yearBookId(y)) {
+    ui.alert(y + ' 年已經有獨立檔案了。\n要重做的話先用「查看年度檔案設定」解除連結。');
+    return;
+  }
+
+  const suffix = ' ' + y;
+  const src = ss.getSheets().filter(function (sh) {
+    return sh.getName().slice(-suffix.length) === suffix;
+  });
+  if (!src.length) { ui.alert('找不到任何「…… ' + y + '」的工作表。'); return; }
+
+  // 1) 建新檔案
+  const nb = SpreadsheetApp.create(ss.getName() + ' ' + y);
+  const moved = [];
+  for (let i = 0; i < src.length; i++) {
+    const plain = src[i].getName().slice(0, -suffix.length);
+    src[i].copyTo(nb).setName(plain);
+    moved.push(plain);
+  }
+  // 2) 那一年自己的支出記錄（從本檔複製格式，清空資料）
+  if (moved.indexOf(SH_EXPENSE) < 0) {
+    const se = ss.getSheetByName(SH_EXPENSE);
+    if (se) {
+      const ne = se.copyTo(nb).setName(SH_EXPENSE);
+      const lr = ne.getLastRow();
+      if (lr >= 3) ne.getRange(3, 1, lr - 2, 7).clearContent();
+      moved.push(SH_EXPENSE + '（空白）');
+    }
+  }
+  // 3) 移除新檔案預設的空白表
+  const blank = nb.getSheetByName('Sheet1') || nb.getSheetByName('工作表1');
+  if (blank && nb.getSheets().length > 1) nb.deleteSheet(blank);
+
+  // 4) 記住這一年要去哪裡讀
+  PropertiesService.getScriptProperties().setProperty('book_' + y, nb.getId());
+
+  // 5) 原檔案的後綴表改名加「（已搬走）」，避免兩邊搞混
+  for (let i = 0; i < src.length; i++) {
+    try { src[i].setName('✅已搬走 ' + src[i].getName()); } catch (e) {}
+  }
+
+  bustCache();
+  ui.alert('完成',
+    '已建立新檔案：' + nb.getName() + '\n\n' +
+    '搬過去的表：\n　' + moved.join('\n　') + '\n\n' +
+    '原本的那幾張已改名為「✅已搬走 ……」，\n' +
+    '確認新檔案沒問題後可以自行刪除。\n\n' +
+    '理財網切到 ' + y + ' 年就會自動讀新檔案。\n\n' +
+    '新檔案網址：\n' + nb.getUrl(),
+    ui.ButtonSet.OK);
+}
+
+function showYearBooks() {
+  const ui = SpreadsheetApp.getUi();
+  const props = PropertiesService.getScriptProperties().getProperties();
+  const lines = [];
+  for (const k in props) {
+    const m = k.match(/^book_(20\d{2})$/);
+    if (!m) continue;
+    let nm = '（開不起來）';
+    try { nm = SpreadsheetApp.openById(props[k]).getName(); } catch (e) {}
+    lines.push(m[1] + ' → ' + nm);
+  }
+  if (!lines.length) { ui.alert('目前所有年度都在這一份檔案裡。'); return; }
+  const r = ui.alert('年度檔案設定', lines.join('\n') +
+    '\n\n要解除全部連結嗎？（解除後會改回讀本檔的「…… 20XX」工作表，\n新檔案不會被刪除）',
+    ui.ButtonSet.YES_NO);
+  if (r === ui.Button.YES) {
+    for (const k in props) if (/^book_20\d{2}$/.test(k))
+      PropertiesService.getScriptProperties().deleteProperty(k);
+    bustCache();
+    ui.alert('已解除所有年度檔案連結。');
+  }
+}
+
+// ═══ ⑤ 年度總覽：把「讀週報表」改成「直接讀支出記錄」═══════════
+// 週報表早就沒在同步，導致年度總覽的數字跟實際記帳對不上。
+// 這個會把 C4:N14 全部換成 SUMIFS，保險那列（來自保險月曆）不動。
+function rewireYearOverview() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ui = SpreadsheetApp.getUi();
+  const sh = ss.getSheetByName('📊 年度總覽');
+  if (!sh) { ui.alert('找不到「📊 年度總覽」'); return; }
+
+  const ans = ui.alert('年度總覽改接支出記錄',
+    '目前年度總覽是從「📊 週報表」彙整，但週報表已經沒有同步，\n' +
+    '所以上面的數字跟你實際記的帳對不上（最多差 5 萬）。\n\n' +
+    '要改成直接讀「💰 支出記錄」嗎？\n' +
+    '（保險那一列維持讀保險月曆，不會動）',
+    ui.ButtonSet.YES_NO);
+  if (ans !== ui.Button.YES) return;
+
+  const last = sh.getLastRow();
+  const colA = sh.getRange(1, 1, last, 1).getValues();
+  const E = "'" + SH_EXPENSE + "'";
+  let n = 0;
+
+  for (let i = 0; i < colA.length; i++) {
+    const name = String(colA[i][0] || '').trim();
+    const r = i + 1;
+    if (!name || name.indexOf('合計') > -1 || name.indexOf('投資') > -1) continue;
+    if (name.indexOf('保險') > -1) continue;            // 來自保險月曆，不碰
+    if (!/^[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(name)) continue;  // 只處理有 emoji 的類別列
+
+    for (let m = 1; m <= 12; m++) {
+      const L = sh.getRange(1, 2 + m).getA1Notation().replace(/\d+$/, '');
+      sh.getRange(r, 2 + m).setFormula(
+        '=SUMIFS(' + E + '!$D:$D,' + E + '!$B:$B,$A' + r + ',' +
+        E + '!$A:$A,"' + (m < 10 ? '0' + m : m) + '/*")');
+      n++;
+    }
+  }
+
+  sh.getRange('A2').setValue(
+    '💡 各月支出直接由「💰 支出記錄」彙整 ｜ 保險來自保險月曆 ｜ 月預算引用⚙️設定 ｜ O欄=年合計 P欄=年預算 Q欄=剩餘/超支');
+
+  bustCache();
+  ui.alert('完成', '已改寫 ' + n + ' 格公式。\n現在年度總覽會跟支出記錄完全一致。\n\n' +
+    '「📊 週報表」就沒有作用了，可以在分頁上右鍵隱藏。', ui.ButtonSet.OK);
+}
+
+// ═══ ① 建立「📅 分期攤提」與「🎁 獎金明細」═══════════════════
+function setupExtraSheets() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ui = SpreadsheetApp.getUi();
+  const made = [];
+
+  if (!ss.getSheetByName(SH_AMORT)) {
+    const s = ss.insertSheet(SH_AMORT);
+    s.getRange('A1').setValue('📅 分期攤提 — 一次繳多個月的課程／費用，自動平均到每一個月')
+      .setFontWeight('bold').setFontSize(13).setFontColor('#1B4F72');
+    s.getRange('A2').setValue(
+      '💡 填好這裡之後，天天記帳就「不要」再記同一筆，否則會重複計算  ｜  起始年月請填 2026/9 這種格式');
+    s.getRange('A2').setFontSize(10).setFontColor('#7F8C8D');
+    const hd = ['項目', '類別', '總金額', '起始年月', '期數（幾個月）', '每月攤提'];
+    s.getRange(3, 1, 1, 6).setValues([hd])
+      .setFontWeight('bold').setBackground('#1B4F72').setFontColor('#FFFFFF');
+    // 範例：妹妹畫圖課 4600 / 2 個月
+    s.getRange(4, 1, 2, 5).setValues([
+      ['妹妹 畫圖課（8堂）', '👶 小孩學習', 4600, '2026/9', 2],
+      ['妹妹 才藝課（8堂）', '👶 小孩學習', 2800, '2026/9', 2]
+    ]);
+    // 不預先鋪公式，否則 getLastRow 會被撐大，新資料會掉到很下面
+    s.getRange(4, 6, 2, 1).setFormula('=ROUND(C4/E4,0)');
+    s.getRange(4, 6, 2, 1).clearContent();
+    s.setColumnWidth(1, 220); s.setColumnWidth(2, 130); s.setColumnWidth(4, 110);
+    s.setColumnWidth(5, 120); s.setColumnWidth(6, 100);
+    s.setFrozenRows(3);
+    made.push(SH_AMORT);
+  }
+
+  if (!ss.getSheetByName(SH_BONUS)) {
+    const s = ss.insertSheet(SH_BONUS);
+    s.getRange('A1').setValue('🎁 獎金明細 — 記下每個月的績效獎金是什麼內容')
+      .setFontWeight('bold').setFontSize(13).setFontColor('#B9770E');
+    s.getRange('A2').setValue('💡 金額仍以「💰 收入記錄」為準，這裡只是幫你記住當月獎金的來源')
+      .setFontSize(10).setFontColor('#7F8C8D');
+    s.getRange(3, 1, 1, 3).setValues([['月份', '獎金內容', '金額']])
+      .setFontWeight('bold').setBackground('#B9770E').setFontColor('#FFFFFF');
+    s.getRange(4, 3, 60, 1).setNumberFormat('#,##0');
+    s.setColumnWidth(1, 70); s.setColumnWidth(2, 330); s.setColumnWidth(3, 110);
+    s.setFrozenRows(3);
+    made.push(SH_BONUS);
+  }
+
+  bustCache();
+  ui.alert(made.length ? '已建立：' + made.join('、') : '這兩張表都已經存在，沒有重複建立。');
+}
+
+// ═══ ② 新增政府補助／育兒津貼兩列（插在「其他收入」下面）═══════
+// 不動任何現有列，所以你自己改過的欄位（例如 📈 昭輝）都安全。
+function setupSubsidyRows() {
+  const ui = SpreadsheetApp.getUi();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  // 收入記錄本體 + 所有年度版本一起處理
+  const targets = ss.getSheets().filter(function (s) {
+    const n = s.getName();
+    return n === SH_INCOME || n.indexOf(SH_INCOME + ' ') === 0;
+  });
+  if (!targets.length) { ui.alert('找不到「' + SH_INCOME + '」'); return; }
+
+  const done = [], skipped = [];
+  for (let t = 0; t < targets.length; t++) {
+    const sh = targets[t];
+    const last = sh.getLastRow();
+    const colA = sh.getRange(1, 1, last, 1).getValues();
+
+    let rOther = 0, rSum = 0;
+    for (let i = 0; i < colA.length; i++) {
+      const v = String(colA[i][0] || '').trim();
+      if (v.indexOf('政府補助') > -1) { rOther = -1; break; }   // 已經加過
+      if (v.indexOf('其他收入') > -1) rOther = i + 1;
+      if (v.indexOf('月收入合計') > -1) rSum = i + 1;
+    }
+    if (rOther === -1) { skipped.push(sh.getName() + '（已加過）'); continue; }
+    if (!rOther || !rSum) { skipped.push(sh.getName() + '（找不到「其他收入」或「月收入合計」）'); continue; }
+
+    sh.insertRowsAfter(rOther, 2);
+    // 沿用「其他收入」那列的格式
+    sh.getRange(rOther, 1, 1, 16).copyTo(sh.getRange(rOther + 1, 1, 2, 16),
+      SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+    sh.getRange(rOther + 1, 1, 2, 2).setValues([
+      ['🏛️ 政府補助／普發', '變動'],
+      ['🏛️ 育兒津貼',      '變動']
+    ]);
+    sh.getRange(rOther + 1, 3, 2, 12).clearContent();
+
+    // 月收入合計要把新的兩列加進去（插入後它往下移了 2 列）
+    const sumRow = rSum + 2;
+    for (let c = 3; c <= 14; c++) {
+      const L = sh.getRange(1, c).getA1Notation().replace(/\d+$/, '');
+      const cur = String(sh.getRange(sumRow, c).getFormula() || '');
+      if (!cur) continue;
+      if (cur.indexOf(L + (rOther + 1)) > -1) continue;     // 已含
+      sh.getRange(sumRow, c).setFormula(cur + '+' + L + (rOther + 1) + '+' + L + (rOther + 2));
+    }
+    done.push(sh.getName() + '（第 ' + (rOther + 1) + '、' + (rOther + 2) + ' 列）');
+  }
+
+  bustCache();
+  ui.alert('完成',
+    (done.length ? '已新增：\n' + done.join('\n') : '沒有新增任何列') +
+    (skipped.length ? '\n\n略過：\n' + skipped.join('\n') : '') +
+    '\n\n原有的列全部沒動，月收入合計已包含新欄位。',
+    ui.ButtonSet.OK);
+}
+
+// ═══ ④ 檢查年度工作表缺哪些公式（只報告，預設不亂補）═══════════
+// 「月收支摘要」那一區 App 不會讀，2027 也還是空的，
+// 所以這裡只告訴你缺什麼，要不要補由你決定。
+function fixYearFormulas() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ui = SpreadsheetApp.getUi();
+  const src = ss.getSheetByName(SH_INCOME);
+  if (!src) { ui.alert('找不到「' + SH_INCOME + '」'); return; }
+
+  const last = src.getLastRow();
+  const colA = src.getRange(1, 1, last, 1).getValues();
+
+  // 用 indexOf(...) > -1，不要假設 emoji 只佔一個字元
+  const KEYS = ['月收入', '月支出', '月投資', '月結餘', '銀行利息合計', '股利合計'];
+  const rowsToCheck = [];
+  for (let i = 0; i < colA.length; i++) {
+    const v = String(colA[i][0] || '').trim();
+    if (!v) continue;
+    for (let k = 0; k < KEYS.length; k++) {
+      if (v.indexOf(KEYS[k]) > -1) { rowsToCheck.push({ r: i + 1, name: v }); break; }
+    }
+  }
+
+  const years = ss.getSheets().filter(function (s) {
+    return s.getName().indexOf(SH_INCOME + ' ') === 0;
+  });
+  if (!years.length) { ui.alert('還沒有年度工作表（例如「' + SH_INCOME + ' 2027」）。'); return; }
+
+  // 先盤點
+  const report = [], safeFix = [];
+  for (let t = 0; t < years.length; t++) {
+    const sh = years[t];
+    const yMatch = sh.getName().match(/(20\d{2})$/);
+    const y = yMatch ? yMatch[1] : '';
+    for (let k = 0; k < rowsToCheck.length; k++) {
+      const r = rowsToCheck[k].r, nm = rowsToCheck[k].name;
+      const srcF = src.getRange(r, 3, 1, 12).getFormulas()[0];
+      const dstF = sh.getRange(r, 3, 1, 12).getFormulas()[0];
+      let miss = 0;
+      for (let c = 0; c < 12; c++) if (srcF[c] && !dstF[c]) miss++;
+      if (!miss) continue;
+
+      // 只有「同一張表內就能算」的列才安全自動補
+      const sameSheet = srcF.every(function (f) {
+        return !f || f.indexOf('!') < 0;
+      });
+      report.push(sh.getName() + ' ｜ ' + nm + ' ｜ 缺 ' + miss + ' 格' +
+        (sameSheet ? '（可安全補）' : '（跨表參照，補了會接到 ' + BASE_YEAR + ' 的資料）'));
+      if (sameSheet) safeFix.push({ sh: sh, r: r, f: srcF });
+    }
+  }
+
+  if (!report.length) { ui.alert('年度工作表的公式都在，不用補。'); return; }
+
+  const ans = ui.alert('年度工作表公式盤點',
+    report.join('\n') + '\n\n' +
+    '⚠️「月收支摘要」這一區 App 不會讀，2027 現在也還是空的，\n' +
+    '　 放著不補完全不影響任何計算。\n\n' +
+    '要我只補「可安全補」的那幾列嗎？\n' +
+    '（跨表參照的一律不碰，避免接到 ' + BASE_YEAR + ' 的數字）',
+    ui.ButtonSet.YES_NO);
+  if (ans !== ui.Button.YES) return;
+
+  let n = 0;
+  for (let i = 0; i < safeFix.length; i++) {
+    const o = safeFix[i];
+    for (let c = 0; c < 12; c++) {
+      if (o.f[c] && !o.sh.getRange(o.r, 3 + c).getFormula()) {
+        o.sh.getRange(o.r, 3 + c).setFormula(o.f[c]); n++;
+      }
+    }
+  }
+  bustCache();
+  ui.alert('完成', '補了 ' + n + ' 格。\n跨表參照的列維持空白，等 ' +
+    '你真的開始用那一年再處理。', ui.ButtonSet.OK);
+}
+
+// ═══ ③ 建立 2027 年度工作表 ═════════════════════════════════
+function setupNextYear() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ui = SpreadsheetApp.getUi();
+
+  const ans = ui.prompt('建立年度工作表',
+    '要建立哪一年？（例如 2027）\n\n' +
+    '會複製收入記錄、資產追蹤、投資記錄、保險月曆、設定、\n' +
+    '分期攤提、獎金明細，並清空金額保留格式與公式。\n' +
+    '支出記錄不用複製（它本來就分得出年份）。',
+    ui.ButtonSet.OK_CANCEL);
+  if (ans.getSelectedButton() !== ui.Button.OK) return;
+
+  const y = parseInt(String(ans.getResponseText()).trim(), 10);
+  if (!(y >= 2020 && y <= 2099)) { ui.alert('年份看起來不對，請輸入像 2027 這樣的四位數。'); return; }
+  if (y === BASE_YEAR) { ui.alert(BASE_YEAR + ' 是現有的表，不用建立。'); return; }
+
+  // [表名, 資料起始列, 要清空的欄範圍 from, to]（C=3 … N=14）
+  const plan = [
+    [SH_INCOME, 5,  3, 14],
+    [SH_ASSET,  4,  3, 14],
+    [SH_INVEST, 5,  3, 14],
+    [SH_INSURE, 4,  3, 14],
+    [SH_CONFIG, 0,  0, 0],    // 設定整張照抄，預算延續
+    [SH_AMORT,  4,  0, 0],    // 分期攤提：清掉所有資料列
+    [SH_BONUS,  4,  0, 0]
+  ];
+
+  const made = [], skipped = [];
+  for (let i = 0; i < plan.length; i++) {
+    const base = plan[i][0], startRow = plan[i][1], c1 = plan[i][2], c2 = plan[i][3];
+    const src = ss.getSheetByName(base);
+    if (!src) { skipped.push(base + '（找不到）'); continue; }
+    const newName = base + ' ' + y;
+    if (ss.getSheetByName(newName)) { skipped.push(newName + '（已存在）'); continue; }
+
+    const cp = src.copyTo(ss).setName(newName);
+    // 標題換年份
+    const t = String(cp.getRange('A1').getValue() || '');
+    if (t) cp.getRange('A1').setValue(t.replace(/20\d{2}/, String(y)));
+
+    const lastRow = cp.getLastRow();
+    if (base === SH_AMORT || base === SH_BONUS) {
+      if (lastRow >= startRow)
+        cp.getRange(startRow, 1, lastRow - startRow + 1, 5).clearContent();
+    } else if (c1 && lastRow >= startRow) {
+      cp.getRange(startRow, c1, lastRow - startRow + 1, c2 - c1 + 1)
+        .clearContent();          // 只清數字，公式列會一起清到，但下面補回
+    }
+    made.push(newName);
+  }
+
+  // 收入記錄的合計列是公式，被清掉要補回
+  const inc = ss.getSheetByName(SH_INCOME + ' ' + y);
+  const incSrc = ss.getSheetByName(SH_INCOME);
+  if (inc && incSrc) {
+    for (let r = 28; r <= 43; r++) {
+      const f = incSrc.getRange(r, 3, 1, 12).getFormulas()[0];
+      for (let k = 0; k < 12; k++)
+        if (f[k]) inc.getRange(r, 3 + k).setFormula(f[k]);
+    }
+  }
+  // 保險月曆的月合計列
+  const ins = ss.getSheetByName(SH_INSURE + ' ' + y);
+  const insSrc = ss.getSheetByName(SH_INSURE);
+  if (ins && insSrc) {
+    const f = insSrc.getRange(24, 3, 1, 12).getFormulas()[0];
+    for (let k = 0; k < 12; k++) if (f[k]) ins.getRange(24, 3 + k).setFormula(f[k]);
+  }
+
+  bustCache();
+  ui.alert('完成',
+    (made.length ? '已建立：\n' + made.join('\n') : '沒有建立任何表') +
+    (skipped.length ? '\n\n略過：\n' + skipped.join('\n') : '') +
+    '\n\n理財網右上角會多出 ' + y + ' 的年份切換。',
+    ui.ButtonSet.OK);
+}
+
+// ── 把「💰 支出記錄」裡的 🛡️ 保險 整批清掉 ────────────────────
+// 保險改由「🛡️ 保險月曆」提供，留在支出記錄只會混淆。
+// 一次讀出→記憶體篩選→一次寫回，不用 deleteRow（避免逾時）。
+function purgeInsuranceRows() {
+  const ui = SpreadsheetApp.getUi();
+  const sh = sheetFor(SH_EXPENSE);
+  if (!sh) { ui.alert('找不到「' + SH_EXPENSE + '」'); return; }
+
+  const last = sh.getLastRow();
+  if (last < 3) { ui.alert('支出記錄是空的'); return; }
+
+  const rng  = sh.getRange(3, 1, last - 2, 6);
+  const rows = rng.getValues();
+
+  const keep = [];
+  let removed = 0, amount = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const cat = String(rows[i][1] || '').trim();
+    const d   = String(rows[i][0] || '').trim();
+    if (!d && !cat) continue;                       // 空列直接丟掉
+    if (cat.indexOf('保險') > -1) {
+      removed++;
+      const v = parseFloat(rows[i][3]);
+      if (!isNaN(v)) amount += v;
+      continue;
+    }
+    keep.push(rows[i]);
+  }
+
+  if (!removed) { ui.alert('支出記錄裡沒有保險，不用清。'); return; }
+
+  const ans = ui.alert(
+    '確認清除',
+    '找到 ' + removed + ' 筆保險，合計 ' + Math.round(amount).toLocaleString() + ' 元。\n\n' +
+    '清掉之後，保險金額一律以「🛡️ 保險月曆」為準。\n要繼續嗎？',
+    ui.ButtonSet.YES_NO);
+  if (ans !== ui.Button.YES) return;
+
+  rng.clearContent();
+  if (keep.length) sh.getRange(3, 1, keep.length, 6).setValues(keep);
+  sh.getRange(3, 6, Math.max(keep.length, 1), 1).setNumberFormat('@');  // F欄鎖成文字
+
+  bustCache();
+  ui.alert('完成',
+    '已清除 ' + removed + ' 筆保險，剩下 ' + keep.length + ' 筆支出。\n' +
+    '理財網重新整理後就會改用保險月曆的數字。', ui.ButtonSet.OK);
+}
+
+function showImportDialog() {
+  const html = HtmlService.createHtmlOutput(
+    '<!DOCTYPE html><html><head><meta charset="UTF-8"><style>' +
+    'body{font-family:sans-serif;padding:16px;font-size:13px;background:#f8fbff;margin:0}' +
+    'h3{color:#1B4F72;margin-bottom:14px}' +
+    '.step{background:#fff;border:1px solid #dde;border-radius:8px;padding:12px;margin-bottom:10px}' +
+    '.st{font-weight:bold;margin-bottom:8px;color:#1B4F72}' +
+    'input[type=file]{width:100%;padding:8px;border:1.5px solid #B0C4DE;border-radius:6px;font-size:12px}' +
+    '.btn{width:100%;padding:11px;border-radius:8px;border:none;font-size:14px;font-weight:bold;cursor:pointer;margin-bottom:6px}' +
+    '.p{background:#1B4F72;color:#fff}.p:disabled{background:#aaa}.c{background:#eee;color:#666}' +
+    '#s{font-size:12px;padding:8px;border-radius:6px;white-space:pre-line;min-height:20px;margin-bottom:8px}' +
+    '.ok{color:#1E8449;background:#E9F7EF;font-weight:bold}.err{color:#C0392B;background:#FADBD8;font-weight:bold}' +
+    '.ld{color:#1B4F72;background:#EBF5FF}</style></head><body>' +
+    '<h3>📂 天天記帳 CSV 匯入</h3>' +
+    '<div class="step"><div class="st">步驟 1：選檔案</div><input type="file" id="f" accept=".csv"></div>' +
+    '<div class="step"><div class="st">步驟 2：讀取</div><button class="btn p" onclick="rd()">📖 讀取檔案</button></div>' +
+    '<div id="s"></div>' +
+    '<button class="btn p" id="ib" disabled onclick="imp()">✅ 匯入到支出記錄</button>' +
+    '<button class="btn c" onclick="google.script.host.close()">關閉</button>' +
+    '<script>var cd="";' +
+    'function rd(){var i=document.getElementById("f");if(!i.files.length){st("err","請先選檔案");return;}' +
+    'var f=i.files[0];st("ld","⏳ 讀取中…");var r=new FileReader();' +
+    'r.onload=function(e){cd=e.target.result;st("","✅ 讀取成功："+f.name+"\\n可以按下方匯入");' +
+    'document.getElementById("ib").disabled=false;};' +
+    'r.onerror=function(){st("err","讀取失敗");};r.readAsText(f,"UTF-8");}' +
+    'function imp(){if(!cd){st("err","請先讀取");return;}document.getElementById("ib").disabled=true;' +
+    'st("ld","⏳ 匯入中…");google.script.run' +
+    '.withSuccessHandler(function(m){st("ok",m);document.getElementById("ib").disabled=false;})' +
+    '.withFailureHandler(function(e){st("err","❌ "+e.message);document.getElementById("ib").disabled=false;})' +
+    '.sidebarImport(cd);}' +
+    'function st(c,m){var e=document.getElementById("s");e.className=c;e.textContent=m;}' +
+    '<\/script></body></html>'
+  ).setTitle('匯入 CSV（備用）').setWidth(340);
+  SpreadsheetApp.getUi().showSidebar(html);
+}
+
+function sidebarImport(csvText) {
+  const sh = sheetFor(SH_EXPENSE);
+  if (!sh) throw new Error('找不到「💰 支出記錄」工作表');
+
+  const all = parseCSVFull(csvText);
+  const exp = all.filter(function (r) { return r['收支區分'] === '支'; });
+  if (!exp.length) throw new Error('沒有支出資料（解析 ' + all.length + ' 列）');
+
+  const items = [];
+  for (let i = 0; i < exp.length; i++) {
+    const r = exp[i];
+    const rd = r['日期'] || '';
+    const amt = parseFloat((r['金額'] || '0').replace(/,/g, ''));
+    if (!rd || rd.length < 8 || isNaN(amt) || amt <= 0) continue;
+    const mo = rd.slice(4, 6), day = rd.slice(6, 8), yr = rd.slice(0, 4);
+    const note = (r['備註'] || '').split(/\d{4}年\d+月\d+日/)[0]
+      .split('#電子發票')[0].replace(/\n/g, ' ').trim().replace(/\s+/g, ' ').slice(0, 50);
+    const rc = (r['類別'] || '').trim();
+    items.push({
+      d: mo + '/' + day, ym: yr + '/' + mo, sk: rd,
+      cat: CAT_MAP[rc] || normCat(rc),
+      desc: note || rc, amt: amt, acct: r['帳戶'] || '現金',
+    });
+  }
+  if (!items.length) throw new Error('解析後無有效資料');
+  items.sort(function (a, b) { return a.sk.localeCompare(b.sk); });
+
+  // 要覆蓋哪些「年/月」——帶年份，才不會把去年同月的資料洗掉
+  const mset = {};
+  for (let i = 0; i < items.length; i++) mset[items[i].ym] = 1;
+
+  // 一次讀出全部舊資料（含 G 欄項目），保留「不在 CSV 年月」的列
+  const last = sh.getLastRow();
+  const keep = [];
+  let dropped = 0;
+  if (last >= 3) {
+    const old = sh.getRange(3, 1, last - 2, 7).getValues();
+    for (let r = 0; r < old.length; r++) {
+      const v = String(old[r][0]).trim();
+      if (!/^\d{2}\/\d{2}$/.test(v)) continue;          // 空列或壞資料直接丟掉
+      const y = rowYear(old[r][5]);                       // 從 F 欄取年份
+      const key = y + '/' + v.slice(0, 2);
+      if (mset[key]) { dropped++; continue; }             // 本次要覆蓋 → 丟掉
+      keep.push(old[r]);                                  // 其他年月 → 原封保留
+    }
+  }
+
+  // 合併：保留的舊資料 + 新資料（新資料的 G 欄留空）
+  const merged = keep.slice();
+  for (let i = 0; i < items.length; i++) {
+    merged.push([items[i].d, items[i].cat, items[i].desc, items[i].amt,
+                 items[i].acct, items[i].ym, '']);
+  }
+  // 依日期排序
+  merged.sort(function (a, b) {
+    return sortKey(a[0], a[5]).localeCompare(sortKey(b[0], b[5]));
+  });
+
+  // 一次清空 + 一次寫入（含 G 欄，否則舊的項目會錯位黏在別筆上）
+  if (last >= 3) sh.getRange(3, 1, last - 2, 7).clearContent();
+  if (merged.length) {
+    sh.getRange(3, 1, merged.length, 1).setNumberFormat('@');
+    sh.getRange(3, 6, merged.length, 1).setNumberFormat('@');
+    sh.getRange(3, 1, merged.length, 7).setValues(merged);
+  }
+  sh.getRange(2, 7).setValue('項目').setFontWeight('bold');
+  SpreadsheetApp.flush();
+  bustCache();
+
+  // 新出現、⚙️設定裡沒有的類別，順手報給使用者知道
+  const bud = readBudgets();
+  const newCats = {};
+  for (let i = 0; i < items.length; i++)
+    if (!(items[i].cat in bud)) newCats[items[i].cat] = 1;
+
+  const ml = Object.keys(mset).sort().join('、');
+  const nc = Object.keys(newCats);
+  return '✅ 匯入 ' + items.length + ' 筆（' + ml + '）\n' +
+         '　 覆蓋舊的 ' + dropped + ' 筆，其他年月完全保留\n' +
+         '　 目前總共 ' + merged.length + ' 筆' +
+         (nc.length ? '\n\n🆕 新類別：' + nc.join('、') +
+            '\n（理財網會自動顯示，標「未設預算」；想設預算就到 ⚙️ 設定加一列）' : '');
+}
+
+// ── 一鍵整理支出排序（依日期由舊到新）──────────────────────
+function resortExpenses() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = sheetFor(SH_EXPENSE);
+  if (!sh) { SpreadsheetApp.getUi().alert('找不到「💰 支出記錄」工作表'); return; }
+
+  const last = sh.getLastRow();
+  if (last < 4) { SpreadsheetApp.getUi().alert('沒有資料需要整理'); return; }
+
+  const data = sh.getRange(3, 1, last - 2, 6).getValues();
+  const rows = [];
+  for (let i = 0; i < data.length; i++) {
+    const d = String(data[i][0]).trim();
+    if (!/^\d{2}\/\d{2}$/.test(d)) continue;
+    if (!data[i][3] && data[i][3] !== 0) continue;
+
+    // 順便把 F 欄統一成文字 "2026/08"
+    let ym = data[i][5];
+    if (ym instanceof Date) {
+      ym = ym.getFullYear() + '/' + ('0' + (ym.getMonth() + 1)).slice(-2);
+    } else {
+      const t = String(ym || '');
+      const m = t.match(/(\d{4})[\/\-](\d{1,2})/);
+      ym = m ? (m[1] + '/' + ('0' + m[2]).slice(-2)) : (new Date().getFullYear() + '/' + d.slice(0, 2));
+    }
+    rows.push([data[i][0], data[i][1], data[i][2], data[i][3], data[i][4], ym]);
+  }
+
+  rows.sort(function (a, b) {
+    return sortKey(a[0], a[5]).localeCompare(sortKey(b[0], b[5]));
+  });
+
+  sh.getRange(3, 1, last - 2, 6).clearContent();
+  if (rows.length) {
+    sh.getRange(3, 1, rows.length, 1).setNumberFormat('@');
+    sh.getRange(3, 6, rows.length, 1).setNumberFormat('@');
+    sh.getRange(3, 1, rows.length, 6).setValues(rows);
+  }
+  SpreadsheetApp.flush();
+  bustCache();
+  SpreadsheetApp.getUi().alert('✅ 已整理 ' + rows.length + ' 筆，依日期由舊到新排序');
+}
+
+// ── RFC CSV 解析（支援欄位內換行）──────────────────────────
+function parseCSVFull(text) {
+  const rows = [];
+  let cur = [], field = '', inQ = false, headers = null, i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '"') {
+      if (inQ && text[i + 1] === '"') { field += '"'; i += 2; continue; }
+      inQ = !inQ;
+    } else if (ch === ',' && !inQ) {
+      cur.push(field); field = '';
+    } else if ((ch === '\n' || ch === '\r') && !inQ) {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      cur.push(field); field = '';
+      if (cur.some(function (v) { return v.trim() !== ''; })) {
+        if (!headers) headers = cur.map(function (h) { return h.trim(); });
+        else {
+          const o = {};
+          headers.forEach(function (h, k) { o[h] = (cur[k] || '').trim(); });
+          rows.push(o);
+        }
+      }
+      cur = [];
+    } else field += ch;
+    i++;
+  }
+  if (cur.length && headers) {
+    cur.push(field);
+    const o = {};
+    headers.forEach(function (h, k) { o[h] = (cur[k] || '').trim(); });
+    if (Object.keys(o).some(function (k) { return o[k] !== ''; })) rows.push(o);
+  }
+  return rows;
+}

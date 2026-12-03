@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>複製 SheetAPI.gs</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+:root{
+  --ink:#16324C;--ink2:#2E6DA4;--slate:#4C657E;--mute:#91A5BA;
+  --line:#E5EEF7;--bg:#F3F8FD;--card:#FFFFFF;--sky:#EAF3FB;
+  --ok:#17A398;--r:18px;
+}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC",sans-serif;
+  background:var(--bg);color:var(--ink);
+  padding:24px 16px calc(40px + env(safe-area-inset-bottom));
+  max-width:560px;margin:0 auto;line-height:1.65;
+}
+h1{font-size:21px;letter-spacing:.01em;margin-bottom:4px}
+.sub{color:var(--slate);font-size:14px;margin-bottom:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px;margin-bottom:16px}
+#btn{
+  display:block;width:100%;border:0;border-radius:var(--r);
+  background:var(--ink2);color:#fff;font-size:19px;font-weight:700;
+  padding:22px 16px;font-family:inherit;cursor:pointer;
+  transition:background .15s,transform .08s;
+}
+#btn:active{transform:scale(.985)}
+#btn.ok{background:var(--ok)}
+#btn.err{background:#E2605F}
+#btn:disabled{background:var(--mute)}
+.meta{text-align:center;color:var(--mute);font-size:13px;margin-top:10px}
+ol{padding-left:20px}
+li{margin-bottom:9px;font-size:15px}
+li:last-child{margin-bottom:0}
+b{color:var(--ink2)}
+.h{font-size:13px;font-weight:700;color:var(--mute);letter-spacing:.08em;margin-bottom:10px}
+.note{background:var(--sky);border-radius:14px;padding:13px 15px;font-size:14px;color:var(--slate);margin-top:14px}
+textarea{
+  position:fixed;left:-9999px;top:0;opacity:0;
+}
+.fallback{display:none;margin-top:14px}
+.fallback textarea{
+  position:static;opacity:1;width:100%;height:160px;font-size:12px;
+  border:1px solid var(--line);border-radius:12px;padding:10px;font-family:ui-monospace,monospace;
+}
+</style>
+</head>
+<body>
+
+<h1>SheetAPI.gs</h1>
+<div class="sub">雅涵家的理財網 · 後端程式碼</div>
+
+<div class="card">
+  <button id="btn" disabled>載入中…</button>
+  <div class="meta" id="meta">　</div>
+  <div class="fallback" id="fb">
+    <div class="sub" style="margin:0 0 8px">自動複製失敗，請長按下面框框 → 全選 → 複製</div>
+    <textarea id="ta2" readonly></textarea>
+  </div>
+</div>
+
+<div class="card">
+  <div class="h">貼上去的步驟</div>
+  <ol>
+    <li>點上面藍色按鈕，變成綠色就是複製好了</li>
+    <li>打開 Google 試算表 →「擴充功能」→「<b>Apps Script</b>」</li>
+    <li>點左邊檔案清單的 <b>SheetAPI.gs</b>（或叫「程式碼.gs」）</li>
+    <li>在程式碼區域裡面全選 → 刪掉 → <b>貼上</b></li>
+    <li>按上面的 💾 存檔</li>
+    <li>回試算表 → 重新整理 → 選單 <b>🧰 理財網工具</b> 就會出現 <b>⑦</b></li>
+    <li>右上角「<b>部署 → 管理部署作業 → ✏️ → 版本選「新版本」→ 部署</b>」，App 才會吃到新版</li>
+  </ol>
+  <div class="note">⚠️ 跑 ⑦ 之前，先「檔案 → 建立副本」備份一份比較安心。</div>
+</div>
+
+<textarea id="ta" readonly></textarea>
+
+<script>
+var SRC='SheetAPI.gs.txt?_='+Date.now();
+var btn=document.getElementById('btn'),meta=document.getElementById('meta'),
+    ta=document.getElementById('ta'),fb=document.getElementById('fb'),ta2=document.getElementById('ta2');
+var code='';
+
+fetch(SRC,{cache:'no-store'}).then(function(r){
+  if(!r.ok) throw new Error(r.status);
+  return r.text();
+}).then(function(t){
+  code=t;ta.value=t;ta2.value=t;
+  btn.disabled=false;
+  btn.textContent='📋 複製全部程式碼';
+  meta.textContent=t.length.toLocaleString()+' 個字元 · '+t.split('\n').length.toLocaleString()+' 行';
+}).catch(function(e){
+  btn.textContent='載入失敗（'+e.message+'）';
+  btn.className='err';
+});
+
+btn.addEventListener('click',function(){
+  if(!code)return;
+  var done=function(){
+    btn.textContent='✅ 已複製！去 Apps Script 貼上';
+    btn.className='ok';
+    setTimeout(function(){btn.textContent='📋 再複製一次';btn.className='';},4000);
+  };
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(code).then(done).catch(legacy);
+  }else legacy();
+
+  function legacy(){
+    try{
+      ta.style.position='static';ta.style.opacity='1';
+      ta.focus();ta.setSelectionRange(0,code.length);
+      var ok=document.execCommand('copy');
+      ta.style.position='fixed';ta.style.opacity='0';ta.style.left='-9999px';
+      if(ok)done();else fail();
+    }catch(e){fail();}
+  }
+  function fail(){
+    btn.textContent='⚠️ 自動複製失敗';
+    btn.className='err';
+    fb.style.display='block';
+  }
+});
+</script>
+</body>
+</html>
