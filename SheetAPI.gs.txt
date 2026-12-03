@@ -1072,26 +1072,34 @@ function addExpense(p) {
 
   const yr = p.year || new Date().getFullYear();
 
-  // 讀出全部，加入新筆後整體重新排序
+  // 只插一列，不整張重寫 —— 筆數再多也一樣快
+  // （舊版每記一筆都把整張讀出來、清空、重排、再寫回去，
+  //   704 筆就是快 5000 格的讀寫，所以越記越慢）
+  const ymStr = yr + '/' + date.slice(0, 2);
+  const newRow = [date, cat, desc, amt, card, ymStr, item];
+  const key = sortKey(date, ymStr);
+
   const last = sh.getLastRow();
-  const all = [];
+  let pos = last + 1;                       // 預設接在最後面
   if (last >= 3) {
-    const old = sh.getRange(3, 1, last - 2, 7).getValues();
+    const old = sh.getRange(3, 1, last - 2, 6).getValues();   // 只要 A～F
     for (let i = 0; i < old.length; i++) {
-      if (/^\d{2}\/\d{2}$/.test(String(old[i][0]).trim())) all.push(old[i]);
+      const d = String(old[i][0]).trim();
+      if (!/^\d{2}\/\d{2}$/.test(d)) continue;
+      if (sortKey(d, old[i][5]).localeCompare(key) > 0) { pos = i + 3; break; }
     }
   }
-  all.push([date, cat, desc, amt, card, yr + '/' + date.slice(0, 2), item]);
-  all.sort(function (a, b) {
-    return sortKey(a[0], a[5]).localeCompare(sortKey(b[0], b[5]));
-  });
+  if (pos <= last) sh.insertRowBefore(pos);
+  if (pos < 3) pos = 3;
 
-  if (last >= 3) sh.getRange(3, 1, last - 2, 7).clearContent();
-  sh.getRange(3, 1, all.length, 1).setNumberFormat('@');
-  sh.getRange(3, 1, all.length, 7).setValues(all);
-  sh.getRange(2, 7).setValue('項目').setFontWeight('bold');
+  sh.getRange(pos, 1).setNumberFormat('@');
+  sh.getRange(pos, 6).setNumberFormat('@');
+  sh.getRange(pos, 1, 1, 7).setValues([newRow]);
+  if (String(sh.getRange(2, 7).getValue()).trim() !== '項目') {
+    sh.getRange(2, 7).setValue('項目').setFontWeight('bold');
+  }
   SpreadsheetApp.flush();
-  bustCache();
+  bustCacheFast();
   return { ok: true, expenses: allExpenses() };
 }
 
@@ -1113,7 +1121,7 @@ function editExpense(p) {
   sh.getRange(row, 1).setNumberFormat('@');
   sh.getRange(row, 6).setNumberFormat('@');
   SpreadsheetApp.flush();
-  bustCache();
+  bustCacheFast();
   return { ok: true, expenses: allExpenses() };
 }
 
@@ -1151,7 +1159,7 @@ function delExpense(p) {
   if (!row || row < 3) throw new Error('列號錯誤');
   sh.deleteRow(row);
   SpreadsheetApp.flush();
-  bustCache();
+  bustCacheFast();
   return { ok: true, expenses: allExpenses() };
 }
 
