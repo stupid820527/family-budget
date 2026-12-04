@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.04-a">
+<meta name="app-version" content="2026.12.04-b">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -736,9 +736,22 @@ const lsKey=()=>LS+'_'+yr;
 // 帶逾時的 fetch（預設 20 秒）
 function fetchT(url,ms){
   return Promise.race([
-    fetch(url,{redirect:'follow'}),
+    // keepalive：就算畫面被關掉／切到背景，這個請求還是會送完
+    fetch(url,{redirect:'follow',keepalive:true}),
     new Promise((_,rej)=>setTimeout(()=>rej(new Error('連線逾時')),ms||20000))
   ]);
+}
+
+/* ── 背景同步的計數器 ──────────────────────────────────────
+   有沒寫完的東西時，標記一個旗標。萬一 App 被關掉、同步沒跑完，
+   下次打開會自動跟伺服器對一次，以伺服器為準，不會自己亂補。 */
+let nPend=0;
+const PWK=LS+'_pending';
+function markPend(d){
+  nPend=Math.max(0,nPend+d);
+  try{nPend>0?localStorage.setItem(PWK,'1'):localStorage.removeItem(PWK);}catch(e){}
+  const b=document.getElementById('upd');
+  if(b&&nPend>0)b.textContent='同步中…';
 }
 
 async function api(q,tries){
@@ -836,6 +849,13 @@ async function loadAll(m){
       const mins=Math.round((Date.now()-c.t)/60000);
       badge.textContent=mins<1?'剛更新':(mins<60?mins+' 分鐘前':'更新中…');
     }
+    // 上次有同步沒跑完就被關掉 → 這次強制跟伺服器對一次
+    try{
+      if(localStorage.getItem(PWK)){
+        localStorage.removeItem(PWK);
+        m=1;tst('正在跟雲端核對上次的記錄…',3000);
+      }
+    }catch(e){}
     booted=true;
   }
 
@@ -1466,11 +1486,31 @@ async function svAs(row,v,el){
   catch(e){tst(e.message);}
   el.disabled=false;
 }
-async function delEx(row){
+function delEx(row){
   if(!confirm('確定刪除這筆支出？'))return;
-  tst('刪除中…');
-  try{const j=await api({action:'delExpense',row,year:String(yr)});D.expenses=j.expenses;saveCache();rAll();tst('已刪除');}
-  catch(e){tst(e.message);}
+  /* 先從畫面上拿掉，實際刪除丟到背景跑 */
+  let back=null;
+  for(const m in D.expenses)for(const c in D.expenses[m]){
+    const cc=D.expenses[m][c],i=cc.items.findIndex(x=>x.row===row&&!x.ro);
+    if(i>-1){back={m,c,i,it:cc.items[i]};
+      cc.total-=cc.items[i].amt;cc.items.splice(i,1);
+      if(!cc.items.length)delete D.expenses[m][c];
+      break;}
+  }
+  if(back){rAll();tst('已刪除');}else tst('刪除中…');
+  markPend(1);
+  api({action:'delExpense',row,year:String(yr)}).finally(()=>markPend(-1)).then(j=>{
+    if(j&&j.expenses){D.expenses=j.expenses;syncCats();saveCache();rAll();}
+  }).catch(e=>{
+    if(back){  // 刪不掉就把它放回去
+      if(!D.expenses[back.m])D.expenses[back.m]={};
+      if(!D.expenses[back.m][back.c])D.expenses[back.m][back.c]={total:0,items:[]};
+      D.expenses[back.m][back.c].items.splice(back.i,0,back.it);
+      D.expenses[back.m][back.c].total+=back.it.amt;
+      rAll();
+    }
+    tst('沒刪掉：'+e.message);
+  });
 }
 
 function openAdd(pc){
@@ -1568,11 +1608,30 @@ async function submitExp(){
   try{
     let j;
     if(editRow){
-      j=await api({action:'editExpense',row:editRow,date:`${mo}/${dy}`,cat:sel,desc:d,
-        amt:a,card:pickCard,item:pick2||'',year:y});
-      D.expenses=j.expenses;tst('已修改');
-      saveCache();cm=parseInt(mo,10);rAll();cl('ovAdd');
-      b.disabled=false;b.textContent='確認記錄';return;
+      /* 先改畫面、立刻關起來，同步丟背景 */
+      const er=editRow,m=parseInt(mo,10);
+      const snap=JSON.stringify(D.expenses);
+      for(const mm in D.expenses)for(const cc in D.expenses[mm]){
+        const g=D.expenses[mm][cc],i=g.items.findIndex(x=>x.row===er&&!x.ro);
+        if(i>-1){g.total-=g.items[i].amt;g.items.splice(i,1);
+          if(!g.items.length)delete D.expenses[mm][cc];break;}
+      }
+      if(!D.expenses[m])D.expenses[m]={};
+      if(!D.expenses[m][sel])D.expenses[m][sel]={total:0,items:[]};
+      D.expenses[m][sel].total+=a;
+      D.expenses[m][sel].items.push({date:`${mo}/${dy}`,desc:d,amt:a,
+        card:pickCard,item:pick2||'',row:er,pend:true});
+      syncCats();cm=m;rAll();cl('ovAdd');tst('已修改');
+      b.disabled=false;b.textContent='確認記錄';
+      markPend(1);
+      api({action:'editExpense',row:er,date:`${mo}/${dy}`,cat:sel,desc:d,
+        amt:a,card:pickCard,item:pick2||'',year:y}).finally(()=>markPend(-1)).then(j=>{
+        if(j&&j.expenses){D.expenses=j.expenses;syncCats();saveCache();rAll();}
+      }).catch(e=>{
+        try{D.expenses=JSON.parse(snap);rAll();}catch(_){}
+        tst('沒改到：'+e.message);
+      });
+      return;
     }
     if(terms>1){
       // 分期：寫進「分期攤提」，不是支出記錄
@@ -1595,7 +1654,8 @@ async function submitExp(){
       syncCats();cm=m;rAll();cl('ovAdd');
       tst(`已記錄 ${F(a)}`);
       b.disabled=false;b.textContent='確認記錄';
-      api(q).then(r=>{
+      markPend(1);
+      api(q).finally(()=>markPend(-1)).then(r=>{
         if(r&&r.expenses){D.expenses=r.expenses;syncCats();saveCache();rAll();}
       }).catch(e=>{
         const cc=(D.expenses[m]||{})[sel];
