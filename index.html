@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.04-c">
+<meta name="app-version" content="2026.12.06-a">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -308,6 +308,26 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
   font-size:11px;font-weight:700;font-family:inherit;color:var(--ink2);cursor:pointer;
   outline:none;text-transform:none;letter-spacing:0;-webkit-appearance:none;appearance:none}
 .tblw{background:var(--card);border-radius:var(--r);box-shadow:var(--sh);overflow:hidden}
+.card2{background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+  box-shadow:var(--sh);padding:16px 14px}
+.lg{display:flex;flex-direction:column;gap:9px;margin-top:14px}
+.lgr{display:flex;align-items:center;gap:9px;font-size:13px}
+.lgd{width:10px;height:10px;border-radius:3px;flex:0 0 auto}
+.lgn{flex:1;color:var(--slate);font-weight:600;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.lgv{font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
+.lgp{width:46px;text-align:right;color:var(--mute);font-size:12px;
+  font-weight:700;font-variant-numeric:tabular-nums}
+.bw{display:flex;align-items:flex-end;gap:5px;height:140px;margin-bottom:8px}
+.bcol{flex:1;display:flex;flex-direction:column;justify-content:flex-end;
+  align-items:center;gap:4px;height:100%;cursor:pointer}
+.bbar{width:100%;border-radius:5px 5px 2px 2px;background:var(--sky2);
+  transition:background .12s;min-height:2px}
+.bcol.cur .bbar{background:var(--ink2)}
+.blb{font-size:10px;color:var(--mute);font-weight:700}
+.bcol.cur .blb{color:var(--ink2)}
+.bvl{font-size:9px;color:var(--mute);font-variant-numeric:tabular-nums;
+  writing-mode:vertical-rl;text-orientation:mixed;letter-spacing:.02em}
 .tbl{width:100%;border-collapse:collapse;font-size:12px}
 .tbl th{background:#F4F9FD;color:var(--mute);font-size:9.5px;font-weight:700;
   letter-spacing:.06em;padding:9px 10px;text-align:right;border-bottom:1px solid var(--line)}
@@ -562,6 +582,16 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
 <!-- 分析 -->
 <div class="pg" id="pg-chart"><div class="wrap">
   <div id="yrTop"></div>
+
+  <div class="ct" style="margin:18px 3px 10px"><span id="pieT">本月支出分布</span></div>
+  <div class="card2" id="pie"></div>
+
+  <div class="ct" style="margin:18px 3px 10px"><span>一整年每月支出</span></div>
+  <div class="card2" id="bars"></div>
+
+  <div class="ct" style="margin:18px 3px 10px"><span id="payT">本月付款方式</span></div>
+  <div class="card2" id="pays"></div>
+
   <div class="ct" style="margin:18px 3px 10px;display:flex;align-items:center;
     justify-content:space-between;gap:10px">
     <span>各月支出</span>
@@ -747,21 +777,31 @@ function fetchT(url,ms){
 /* ── 背景同步的計數器 ──────────────────────────────────────
    有沒寫完的東西時，標記一個旗標。萬一 App 被關掉、同步沒跑完，
    下次打開會自動跟伺服器對一次，以伺服器為準，不會自己亂補。 */
-let nPend=0;
+let nPend=0,updTxt='';
 const PWK=LS+'_pending';
 function markPend(d){
   nPend=Math.max(0,nPend+d);
   try{nPend>0?localStorage.setItem(PWK,'1'):localStorage.removeItem(PWK);}catch(e){}
   const b=document.getElementById('upd');
-  if(b&&nPend>0)b.textContent='同步中…';
+  if(!b)return;
+  if(nPend>0){ if(b.textContent!=='同步中…')updTxt=b.textContent;
+               b.textContent='同步中…'; }
+  else if(b.textContent==='同步中…') b.textContent=updTxt||'已同步';
 }
 
+/* 哪些動作會「寫入」—— 這些絕對不能自動重試。
+   寫入可能要 5～10 秒，逾時不代表沒寫進去，重送就會變兩筆。
+   （2026/12/06 修：之前自動重試害出現 4 筆重複的全聯 403） */
+const WRITE=/^(add|edit|del|set|save|update|import|put)/i;
+
 async function api(q,tries){
-  tries=tries||2;
+  const isWrite=WRITE.test(String(q.action||''));
+  tries=tries||(isWrite?1:2);          // 寫入只送一次
+  const ms=isWrite?75000:20000;        // 寫入給 75 秒，不要半路放棄
   let err;
   for(let i=0;i<tries;i++){
     try{
-      const r=await fetchT(API+'?'+new URLSearchParams(q),20000);
+      const r=await fetchT(API+'?'+new URLSearchParams(q),ms);
       const t=await r.text();
       const j=JSON.parse(t);
       if(j.error)throw new Error(j.error);
@@ -772,6 +812,18 @@ async function api(q,tries){
     }
   }
   throw err;
+}
+
+/* 寫入逾時 ≠ 失敗：很可能已經寫進去了。
+   所以不要亂刪畫面上的東西，去跟伺服器重讀一次，以伺服器為準。 */
+function reconcile(msg){
+  tst(msg||'連線較慢，正在跟雲端確認…',3500);
+  setTimeout(()=>{
+    api({action:'read',year:String(yr),force:'1'}).then(j=>{
+      if(j&&j.expenses){D.expenses=j.expenses;syncCats();saveCache();rAll();
+        tst('已跟雲端對過，畫面是正確的',3000);}
+    }).catch(()=>tst('還是連不上，請按右上角 ↻ 重試',4000));
+  },2500);
 }
 
 function saveCache(){
@@ -1608,15 +1660,8 @@ function delEx(row){
   markPend(1);
   api({action:'delExpense',row,year:String(yr)}).finally(()=>markPend(-1)).then(j=>{
     if(j&&j.expenses){D.expenses=j.expenses;syncCats();saveCache();rAll();}
-  }).catch(e=>{
-    if(back){  // 刪不掉就把它放回去
-      if(!D.expenses[back.m])D.expenses[back.m]={};
-      if(!D.expenses[back.m][back.c])D.expenses[back.m][back.c]={total:0,items:[]};
-      D.expenses[back.m][back.c].items.splice(back.i,0,back.it);
-      D.expenses[back.m][back.c].total+=back.it.amt;
-      rAll();
-    }
-    tst('沒刪掉：'+e.message);
+  }).catch(()=>{
+    reconcile();          // 逾時不代表沒刪掉，去問伺服器
   });
 }
 
@@ -1735,9 +1780,8 @@ async function submitExp(){
       api({action:'editExpense',row:er,date:`${mo}/${dy}`,cat:sel,desc:d,
         amt:a,card:pickCard,item:pick2||'',year:y}).finally(()=>markPend(-1)).then(j=>{
         if(j&&j.expenses){D.expenses=j.expenses;syncCats();saveCache();rAll();}
-      }).catch(e=>{
-        try{D.expenses=JSON.parse(snap);rAll();}catch(_){}
-        tst('沒改到：'+e.message);
+      }).catch(()=>{
+        reconcile();      // 逾時不代表沒改到，去問伺服器
       });
       return;
     }
@@ -1751,6 +1795,12 @@ async function submitExp(){
       /* 先在畫面上記好、立刻關起來，真正的同步丟到背景跑。
          支出記錄筆數越多、伺服器寫入越慢，不該讓人在這裡等。 */
       const m=parseInt(mo,10);
+      // 重複防呆：同一天、同類別、同金額、同說明已經有了就先問一下
+      const dupN=(((D.expenses[m]||{})[sel]||{}).items||[]).filter(x=>
+        !x.ro&&x.amt===a&&x.date===`${mo}/${dy}`&&String(x.desc||'').trim()===d).length;
+      if(dupN&&!confirm(`${mo}/${dy} 已經有 ${dupN} 筆一樣的「${d||cNam(sel)}」${F(a)}。\n確定要再記一筆嗎？`)){
+        b.disabled=false;b.textContent='確認記錄';return;
+      }
       const q={action:'addExpense',date:`${mo}/${dy}`,cat:sel,desc:d,amt:a,
                card:pickCard,item:pick2||'',year:y};
       const tmp={date:`${mo}/${dy}`,desc:d,amt:a,card:pickCard,item:pick2||'',
@@ -1765,14 +1815,9 @@ async function submitExp(){
       markPend(1);
       api(q).finally(()=>markPend(-1)).then(r=>{
         if(r&&r.expenses){D.expenses=r.expenses;syncCats();saveCache();rAll();}
-      }).catch(e=>{
-        const cc=(D.expenses[m]||{})[sel];
-        if(cc){
-          const i=cc.items.findIndex(x=>x._k===tmp._k);
-          if(i>-1){cc.items.splice(i,1);cc.total-=a;
-            if(!cc.items.length)delete D.expenses[m][sel];}
-        }
-        rAll();tst('沒存進去：'+e.message);
+      }).catch(()=>{
+        // 不要自作聰明把它刪掉 —— 逾時不代表沒寫進去。去問伺服器。
+        reconcile();
       });
       return;
     }
@@ -1892,10 +1937,99 @@ function rTips(){
   </div>`;
 }
 
-function draw(){ rYear(); rTips(); }
+function draw(){ rCharts(); rYear(); rTips(); }
 
 /* ══════════ 年度分析（表格版，無線圖）══════════ */
 function mTot(m){ return Object.values(D.expenses[m]||{}).reduce((s,c)=>s+c.total,0); }
+
+/* ── 圖表 ─────────────────────────────────────────────────── */
+const PAL=['#2E6DA4','#17A398','#E8A33D','#E2605F','#7E6BC4','#3FA7D6',
+           '#51B96B','#D4798A','#B08B4F','#5C7C96','#C96FB0','#8FA61E'];
+
+/* 甜甜圈圖：SVG 畫弧線，不用外掛 */
+function donut(rows,total){
+  if(!total)return '<div class="emp">沒有資料</div>';
+  const R=58,r=34,cx=70,cy=70;let a0=-Math.PI/2,path='';
+  rows.forEach((x,i)=>{
+    const ang=x.v/total*Math.PI*2,a1=a0+ang,big=ang>Math.PI?1:0;
+    const P=(rad,a)=>[cx+rad*Math.cos(a),cy+rad*Math.sin(a)].map(n=>n.toFixed(2)).join(' ');
+    // 整圈的話拆兩半畫，不然起終點重疊畫不出來
+    if(ang>=Math.PI*2-1e-6){
+      path+=`<circle cx="${cx}" cy="${cy}" r="${(R+r)/2}" fill="none"
+               stroke="${PAL[i%PAL.length]}" stroke-width="${R-r}"/>`;
+    }else{
+      path+=`<path d="M ${P(R,a0)} A ${R} ${R} 0 ${big} 1 ${P(R,a1)}
+             L ${P(r,a1)} A ${r} ${r} 0 ${big} 0 ${P(r,a0)} Z"
+             fill="${PAL[i%PAL.length]}"/>`;
+    }
+    a0=a1;
+  });
+  return `<div style="display:flex;justify-content:center">
+    <svg width="140" height="140" viewBox="0 0 140 140" aria-hidden="true">${path}
+      <text x="70" y="65" text-anchor="middle" font-size="9" fill="#91A5BA"
+        font-weight="700" letter-spacing="1">合計</text>
+      <text x="70" y="82" text-anchor="middle" font-size="15" fill="#16324C"
+        font-weight="800">${F2(total)}</text></svg></div>
+    <div class="lg">${rows.map((x,i)=>`<div class="lgr">
+      <span class="lgd" style="background:${PAL[i%PAL.length]}"></span>
+      <span class="lgn">${x.n}</span>
+      <span class="lgv">${F2(x.v)}</span>
+      <span class="lgp">${(x.v/total*100).toFixed(1)}%</span></div>`).join('')}</div>`;
+}
+
+function rCharts(){
+  const md=D.expenses[cm]||{};
+
+  // ① 本月分類分布
+  document.getElementById('pieT').textContent=`${cm} 月支出分布`;
+  let rows=Object.keys(md).map(c=>({n:cEmo(c)+' '+cNam(c),v:md[c].total}))
+    .filter(x=>x.v>0).sort((a,b)=>b.v-a.v);
+  if(rows.length>9){                       // 太細碎的併成「其餘」
+    const rest=rows.slice(9).reduce((s,x)=>s+x.v,0);
+    rows=rows.slice(0,9).concat([{n:'⋯ 其餘 '+(rows.length-9)+' 類',v:rest}]);
+  }
+  document.getElementById('pie').innerHTML=
+    donut(rows,rows.reduce((s,x)=>s+x.v,0));
+
+  // ② 一整年每月支出
+  const mt=[];for(let m=1;m<=12;m++){
+    const g=D.expenses[m]||{};let s=0;for(const c in g)s+=g[c].total;mt.push(s);}
+  const mx=Math.max.apply(null,mt)||1,yrSum=mt.reduce((a,b)=>a+b,0);
+  const nz=mt.filter(v=>v>0).length;
+  document.getElementById('bars').innerHTML=
+    `<div class="bw">${mt.map((v,i)=>`<div class="bcol${i+1===cm?' cur':''}"
+        onclick="cm=${i+1};rAll();" title="${i+1}月 ${F2(v)}">
+        ${v?`<span class="bvl">${v>=10000?Math.round(v/1000)+'k':F2(v)}</span>`:''}
+        <span class="bbar" style="height:${v?Math.max(3,v/mx*78):0}%"></span>
+        <span class="blb">${i+1}</span></div>`).join('')}</div>
+     <div class="lg" style="margin-top:4px">
+       <div class="lgr"><span class="lgn">全年合計</span><span class="lgv">${F2(yrSum)}</span></div>
+       <div class="lgr"><span class="lgn">有記帳的 ${nz} 個月平均</span>
+         <span class="lgv">${F2(Math.round(yrSum/Math.max(nz,1)))}</span></div>
+     </div>`;
+
+  // ③ 本月付款方式（現金 / 各張卡分開）
+  document.getElementById('payT').textContent=`${cm} 月付款方式`;
+  const pay={};
+  for(const c in md)for(const t of md[c].items){
+    const k=t.ro?(t.card==='分期攤提'?'分期攤提':t.src||'自動帶入')
+                :(String(t.card||'現金').trim()||'現金');
+    pay[k]=(pay[k]||0)+t.amt;
+  }
+  const pr=Object.keys(pay).map(k=>({n:k,v:pay[k]})).sort((a,b)=>b.v-a.v);
+  const ps=pr.reduce((s,x)=>s+x.v,0);
+  const cash=pr.filter(x=>x.n==='現金').reduce((s,x)=>s+x.v,0);
+  const crd=pr.filter(x=>x.n!=='現金'&&!/自動帶入|分期攤提|固定支出|保險/.test(x.n))
+              .reduce((s,x)=>s+x.v,0);
+  document.getElementById('pays').innerHTML=ps?
+    donut(pr,ps)+`<div class="lg" style="border-top:1px solid var(--line);
+      margin-top:12px;padding-top:12px">
+      <div class="lgr"><span class="lgn">刷卡小計</span><span class="lgv">${F2(crd)}</span>
+        <span class="lgp">${(crd/ps*100).toFixed(1)}%</span></div>
+      <div class="lgr"><span class="lgn">現金小計</span><span class="lgv">${F2(cash)}</span>
+        <span class="lgp">${(cash/ps*100).toFixed(1)}%</span></div></div>`
+    :'<div class="emp">本月尚無支出</div>';
+}
 
 function rYear(){
   // 類別下拉
