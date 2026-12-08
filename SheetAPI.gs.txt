@@ -775,6 +775,7 @@ function tidyAmort(sh) {
 }
 
 function addAmort(p) {
+  if (seenBefore(p.cid)) return { ok: true, dup: true, expenses: allExpenses(), amort: readAmortRows() };
   const sh = amortSheet();
   const name  = String(p.name || '').trim();
   const cat   = String(p.cat || '').trim();
@@ -1057,7 +1058,26 @@ function readInvest() {
 }
 
 // ── 新增一筆支出 ────────────────────────────────────────────
+/* ── 防重複寫入 ───────────────────────────────────────────────
+   Apps Script 的網址會 302 轉址，手機網路不穩時瀏覽器可能把同一個
+   請求送兩次，伺服器就會真的寫兩次（2026/12 出現過 4 筆全聯、
+   2 筆吐司餐車）。App 每次寫入都會帶一個唯一的 cid，
+   同一個 cid 在 10 分鐘內只會被執行一次。 */
+function seenBefore(cid) {
+  if (!cid) return false;
+  try {
+    const c = CacheService.getScriptCache();
+    const k = 'cid_' + cid;
+    if (c.get(k)) return true;
+    c.put(k, '1', 600);          // 記 10 分鐘
+  } catch (e) {}
+  return false;
+}
+
 function addExpense(p) {
+  if (seenBefore(p.cid)) {       // 同一筆送第二次 → 不寫，直接回現況
+    return { ok: true, dup: true, expenses: allExpenses() };
+  }
   const sh = sheetFor(SH_EXPENSE);
   if (!sh) throw new Error('找不到支出記錄工作表');
 
@@ -1095,8 +1115,10 @@ function addExpense(p) {
   sh.getRange(pos, 1).setNumberFormat('@');
   sh.getRange(pos, 6).setNumberFormat('@');
   sh.getRange(pos, 1, 1, 7).setValues([newRow]);
-  if (String(sh.getRange(2, 7).getValue()).trim() !== '項目') {
-    sh.getRange(2, 7).setValue('項目').setFontWeight('bold');
+  // G 欄本來是沒在用的「項目」，改拿來存時間（HH:MM）
+  if (String(sh.getRange(2, 7).getValue()).trim() !== '時間') {
+    sh.getRange(2, 7).setValue('時間').setFontWeight('bold');
+    sh.getRange(3, 7, Math.max(1, sh.getMaxRows() - 2), 1).setNumberFormat('@');
   }
   SpreadsheetApp.flush();
   bustCacheFast();
@@ -1154,6 +1176,7 @@ function setPaid(p) {
 
 // ── 刪除一筆支出 ────────────────────────────────────────────
 function delExpense(p) {
+  if (seenBefore(p.cid)) return { ok: true, dup: true, expenses: allExpenses() };
   const sh = sheetFor(SH_EXPENSE);
   const row = parseInt(p.row, 10);
   if (!row || row < 3) throw new Error('列號錯誤');
