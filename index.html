@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.08-a">
+<meta name="app-version" content="2026.12.08-b">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -822,6 +822,29 @@ async function api(q,tries){
     }
   }
   throw err;
+}
+
+/* 送一筆卻跑出兩筆 —— 那是 Apps Script 轉址害請求被重送，不是手殘。
+   送出前有幾筆一樣的我們是知道的，所以「多出來的」可以算得很準，
+   只刪多的那幾列（留列號最小的那筆），不會誤殺真的重複消費。 */
+function autoDedupe(m,cat,date,amt,desc,expect,exp){
+  const same=(((exp[m]||{})[cat]||{}).items||[]).filter(x=>
+    !x.ro&&x.row&&x.amt===amt&&x.date===date&&String(x.desc||'').trim()===desc)
+    .sort((a,b)=>a.row-b.row);
+  const extra=same.length-expect;
+  if(extra<=0)return;
+  const kill=same.slice(expect).map(x=>x.row).sort((a,b)=>b-a);  // 由大到小刪
+  tst(`這筆被網路重複送出 ${extra} 次，清理中…`,3000);
+  (async()=>{
+    for(const row of kill){
+      try{await api({action:'delExpense',row:row,year:String(yr)});}catch(e){}
+    }
+    try{
+      const j=await api({action:'read',year:String(yr),force:'1'});
+      if(j&&j.expenses){D.expenses=j.expenses;syncCats();saveCache();rAll();}
+      tst(`已清掉重複的 ${extra} 筆`,3000);
+    }catch(e){tst('清完了，請按右上角 ↻ 重新整理',4000);}
+  })();
 }
 
 /* 寫入逾時 ≠ 失敗：很可能已經寫進去了。
@@ -1832,7 +1855,12 @@ async function submitExp(){
       b.disabled=false;b.textContent='確認記錄';
       markPend(1);
       api(q).finally(()=>markPend(-1)).then(r=>{
-        if(r&&r.expenses){D.expenses=r.expenses;syncCats();saveCache();rAll();}
+        if(r&&r.expenses){
+          D.expenses=r.expenses;syncCats();saveCache();rAll();
+          // 我只送了一筆。如果伺服器那邊多出一筆以上，就是請求被網路
+          // 重送了（Apps Script 轉址造成的）。精準地只清掉多出來的。
+          autoDedupe(m,sel,`${mo}/${dy}`,a,d,dupN+1,r.expenses);
+        }
       }).catch(()=>{
         // 不要自作聰明把它刪掉 —— 逾時不代表沒寫進去。去問伺服器。
         reconcile();
