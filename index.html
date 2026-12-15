@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.08-b">
+<meta name="app-version" content="2026.12.15-a">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -520,6 +520,7 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
   <div class="ct" style="margin:4px 3px 10px">
     <span>本月支出明細 <em id="detCnt"></em></span>
     <span class="sortbar">
+      <button class="sb" onclick="openFind()" title="搜尋">🔍 搜尋</button>
       <button class="sb on" id="sb-date" onclick="setSort('date')">日期</button>
       <button class="sb" id="sb-amt" onclick="setSort('amt')">金額 ↓</button>
     </span>
@@ -612,6 +613,27 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
   <button class="tb" data-p="asset"  onclick="go('asset')"><span class="ti">▤</span>資產</button>
   <button class="tb" data-p="more"   onclick="go('more')"><span class="ti">◇</span>投資</button>
   <button class="tb" data-p="chart"  onclick="go('chart')"><span class="ti">◫</span>分析</button>
+</div>
+
+<!-- 搜尋 -->
+<div class="ov" id="ovFind" onclick="if(event.target===this)cl('ovFind')">
+  <div class="sh">
+    <div class="sh-g"></div>
+    <h3>搜尋消費紀錄</h3>
+    <div class="fl">
+      <input type="search" id="qTxt" placeholder="店名、品項、類別、付款方式…"
+             autocomplete="off" oninput="runFind()">
+    </div>
+    <div class="fl" style="display:flex;gap:10px">
+      <div style="flex:1"><label>金額下限</label>
+        <input type="number" id="qMin" placeholder="不限" inputmode="decimal" oninput="runFind()"></div>
+      <div style="flex:1"><label>金額上限</label>
+        <input type="number" id="qMax" placeholder="不限" inputmode="decimal" oninput="runFind()"></div>
+    </div>
+    <div class="cfil" id="qScope" style="padding-bottom:4px"></div>
+    <div id="qSum" class="al ok" style="display:none"></div>
+    <div class="dl" id="qRes" style="max-height:46vh;overflow-y:auto"></div>
+  </div>
 </div>
 
 <div class="ov" id="ovAdd" onclick="if(event.target===this)cl('ovAdd')">
@@ -1451,6 +1473,93 @@ function setSort(m){sortBy=m;
 /* 類別名稱是「emoji 名稱」，用空白切才不會把 🛡️ 這種變體 emoji 切壞 */
 function cEmo(c){const s=String(c),i=s.indexOf(' ');return i>0?s.slice(0,i):s;}
 function cNam(c){const s=String(c),i=s.indexOf(' ');return i>0?s.slice(i+1).trim():s;}
+
+/* ── 搜尋 ──────────────────────────────────────────────────
+   預設找「現在這個年度」的全部月份；按年份鈕可以切去找別年的，
+   別年的資料第一次會去雲端抓一次，之後就記在記憶體裡不用再等。 */
+const YBOOK={};            // 年份 -> expenses
+let qYear=0;
+
+function openFind(){
+  qYear=yr; YBOOK[yr]=D.expenses;
+  document.getElementById('ovFind').classList.add('on');
+  rScope(); runFind();
+  setTimeout(()=>{const i=document.getElementById('qTxt');i.focus();i.select();},250);
+}
+
+function rScope(){
+  const ys=(D.years&&D.years.length)?D.years.slice().sort():[yr];
+  document.getElementById('qScope').innerHTML=ys.map(y=>
+    `<button class="cf${y===qYear?' on':''}" onclick="pickYear(${y})">${y} 年</button>`).join('');
+}
+
+async function pickYear(y){
+  qYear=y; rScope();
+  if(!YBOOK[y]){
+    document.getElementById('qRes').innerHTML='<div class="emp">正在抓 '+y+' 年的資料…</div>';
+    try{
+      const j=await api({action:'read',year:String(y)});
+      YBOOK[y]=(j&&j.expenses)||{};
+    }catch(e){
+      document.getElementById('qRes').innerHTML='<div class="emp">抓不到 '+y+' 年的資料</div>';
+      return;
+    }
+  }
+  runFind();
+}
+
+function runFind(){
+  const q=document.getElementById('qTxt').value.trim().toLowerCase();
+  const lo=parseFloat(document.getElementById('qMin').value);
+  const hi=parseFloat(document.getElementById('qMax').value);
+  const src=YBOOK[qYear]||{};
+  const hit=[];
+  for(const m in src){
+    const g=src[m];
+    for(const c in g)for(const t of g[c].items){
+      if(!isNaN(lo)&&t.amt<lo)continue;
+      if(!isNaN(hi)&&t.amt>hi)continue;
+      if(q){
+        const hay=[t.desc,c,cNam(c),t.card,t.src,t.date,String(t.amt)]
+          .join(' ').toLowerCase();
+        if(hay.indexOf(q)<0)continue;
+      }
+      hit.push(Object.assign({cat:c,mon:parseInt(m,10)},t));
+    }
+  }
+  hit.sort((a,b)=>b.mon-a.mon||String(b.date).localeCompare(String(a.date)));
+
+  const sum=hit.reduce((s,t)=>s+t.amt,0);
+  const box=document.getElementById('qSum');
+  if(hit.length){
+    box.style.display='';
+    box.innerHTML=`<div class="al-t">${qYear} 年 · 找到 ${hit.length} 筆</div>
+      <div class="al-m">合計 ${F(sum)}</div>
+      <div class="al-s">平均一筆 ${F2(Math.round(sum/hit.length))}${
+        q?`　·　關鍵字「${E(q)}」`:''}</div>`;
+  }else box.style.display='none';
+
+  const el=document.getElementById('qRes');
+  if(!hit.length){
+    el.innerHTML=`<div class="emp"><div class="ei">◌</div>${
+      (q||!isNaN(lo)||!isNaN(hi))?'找不到符合的紀錄':'輸入關鍵字或金額範圍開始找'}</div>`;
+    return;
+  }
+  el.innerHTML=hit.slice(0,300).map(t=>`<div class="dr" onclick="gotoHit(${t.mon},${qYear})">
+    <span class="dr-i">${cEmo(t.cat)}</span>
+    <div class="dr-c"><div class="dr-t">${E(t.desc)||E(cNam(t.cat))}</div>
+      <div class="dr-m">${t.mon}月 · ${t.ro?(t.src||t.card||'自動帶入')
+        :t.date+(/^\d{1,2}:\d{2}$/.test(String(t.item||''))?' '+t.item:'')} · ${
+        E(cNam(t.cat))}${t.card&&t.card!=='現金'&&!t.ro?' · '+E(t.card):''}</div></div>
+    <span class="dr-a out">−${F2(t.amt)}</span></div>`).join('')
+    +(hit.length>300?`<div class="emp">還有 ${hit.length-300} 筆，再縮小範圍看看</div>`:'');
+}
+
+function gotoHit(m,y){
+  cl('ovFind');
+  if(y!==yr){setYear(y);setTimeout(()=>{cm=m;rAll();},400);}
+  else{cm=m;rAll();}
+}
 
 function setCatFil(c){
   catFil=(catFil===c)?null:c;
