@@ -252,11 +252,11 @@ function checkToken(p) {
 function route(e) {
   const p = (e && e.parameter) || {};
   const action = p.action || 'read';
-  checkToken(p);
   // 年份：前端帶 year=2027 就讀 2027 的表，沒帶就用今年
   const y = parseInt(p.year, 10);
   YEAR = (y >= 2020 && y <= 2099) ? y : new Date().getFullYear();
   try {
+    checkToken(p);   // 要在 try 裡面，被擋下時才會回 JSON 而不是 HTML 錯誤頁
     if (action === 'read')       return json(readAll(p.force === '1'));
     if (action === 'addExpense') return json(addExpense(p));
     if (action === 'delExpense') return json(delExpense(p));
