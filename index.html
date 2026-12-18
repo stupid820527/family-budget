@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.15-a">
+<meta name="app-version" content="2026.12.19-a">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -442,6 +442,8 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
 .cf.on{background:var(--ink2);border-color:var(--ink2);color:#fff}
 .cf.on b{color:rgba(255,255,255,.78)}
 .dr.pend{opacity:.55}
+.dfull{margin-top:7px;padding:9px 11px;background:var(--sky);border-radius:11px;
+  font-size:12px;line-height:1.7;color:var(--slate);word-break:break-all}
 .pdot{font-size:12px;color:var(--mute)}
 .ro{font-size:11px;color:var(--mute);background:#F1F7FD;border:1px solid var(--line);
   border-radius:6px;padding:2px 7px;letter-spacing:.04em;font-weight:500}
@@ -825,9 +827,25 @@ function newCid(){
   return Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 }
 
+/* API 金鑰：存在 localStorage，不寫在程式碼裡（這個檔案是公開的）。
+   第一次用我給的連結 #k=... 打開就會自動存起來，之後都不用再管。 */
+const KK='famBudgetKey';
+function apiKey(){try{return localStorage.getItem(KK)||'';}catch(e){return '';}}
+(function(){
+  const m=String(location.hash||'').match(/[#&]k=([A-Za-z0-9_\-]{8,})/);
+  if(m){try{localStorage.setItem(KK,m[1]);}catch(e){}
+    history.replaceState(null,'',location.pathname+location.search);}
+})();
+function askKey(){
+  const v=prompt('這台裝置還沒有金鑰。\n請貼上理財網的金鑰：',apiKey()||'');
+  if(v&&v.trim()){try{localStorage.setItem(KK,v.trim());}catch(e){}
+    tst('金鑰已存，重新載入…');setTimeout(()=>location.reload(),700);}
+}
+
 async function api(q,tries){
   const isWrite=WRITE.test(String(q.action||''));
   if(isWrite&&!q.cid)q=Object.assign({},q,{cid:newCid()});
+  const k=apiKey(); if(k)q=Object.assign({},q,{tk:k});
   tries=tries||(isWrite?1:2);          // 寫入只送一次
   const ms=isWrite?75000:20000;        // 寫入給 75 秒，不要半路放棄
   let err;
@@ -836,7 +854,10 @@ async function api(q,tries){
       const r=await fetchT(API+'?'+new URLSearchParams(q),ms);
       const t=await r.text();
       const j=JSON.parse(t);
-      if(j.error)throw new Error(j.error);
+      if(j.error){
+        if(/金鑰/.test(j.error))setTimeout(askKey,400);
+        throw new Error(j.error);
+      }
       return j;
     }catch(e){
       err=e;
@@ -1470,6 +1491,33 @@ function setSort(m){sortBy=m;
   document.getElementById('sb-amt').classList.toggle('on',m==='amt');
   rDetail();}
 
+/* ── 發票匯進來的品名很長（「蔬菜拼盤 1*188=188 白飯 1*20=20 …」），
+      明細只顯示第一個品項＋共幾項，點一下才展開全部。 ── */
+const STORE=[[/統一超商|7-?ELEVEN/i,'統一超商'],[/全家便利商店|全家股份/,'全家'],
+  [/全聯實業|全聯福利/,'全聯'],[/美廉社|三商家購/,'美廉社'],[/家樂福/,'家樂福'],
+  [/寶雅|POYA/i,'寶雅'],[/星巴克|統一星巴克/,'星巴克'],[/好市多|COSTCO/i,'好市多']];
+function shortDesc(s){
+  const t=String(s||'').trim();
+  if(!/\d\s*\*\s*-?\d/.test(t))return{s:t,full:''};   // 不是發票品項清單就原樣顯示
+  let name='';
+  for(const[re,nm]of STORE)if(re.test(t)){name=nm;break;}
+  if(!name){
+    const m=t.match(/([\u4e00-\u9fa5A-Za-z0-9（）()·\-]{2,18}?(?:股份有限公司|有限公司|商行|企業社))/);
+    if(m)name=m[1].replace(/股份有限公司|有限公司/,'');
+  }
+  if(!name){
+    name=t.split(/\s+\d+\s*\*\s*-?\d/)[0].trim().slice(0,14);
+    if(!name)name=t.slice(0,14);
+  }
+  const n=(t.match(/\d\s*\*\s*-?\d/g)||[]).length;
+  return{s:name+(n>1?` 等 ${n} 項`:''),full:t};
+}
+function tgFull(e,el){
+  if(e.target.tagName==='BUTTON')return;
+  const f=el.querySelector('.dfull');
+  if(f)f.style.display=f.style.display==='none'?'':'none';
+}
+
 /* 類別名稱是「emoji 名稱」，用空白切才不會把 🛡️ 這種變體 emoji 切壞 */
 function cEmo(c){const s=String(c),i=s.indexOf(' ');return i>0?s.slice(0,i):s;}
 function cNam(c){const s=String(c),i=s.indexOf(' ');return i>0?s.slice(i+1).trim():s;}
@@ -1547,7 +1595,7 @@ function runFind(){
   }
   el.innerHTML=hit.slice(0,300).map(t=>`<div class="dr" onclick="gotoHit(${t.mon},${qYear})">
     <span class="dr-i">${cEmo(t.cat)}</span>
-    <div class="dr-c"><div class="dr-t">${E(t.desc)||E(cNam(t.cat))}</div>
+    <div class="dr-c"><div class="dr-t">${E(shortDesc(t.desc).s)||E(cNam(t.cat))}</div>
       <div class="dr-m">${t.mon}月 · ${t.ro?(t.src||t.card||'自動帶入')
         :t.date+(/^\d{1,2}:\d{2}$/.test(String(t.item||''))?' '+t.item:'')} · ${
         E(cNam(t.cat))}${t.card&&t.card!=='現金'&&!t.ro?' · '+E(t.card):''}</div></div>
@@ -1596,18 +1644,21 @@ function rDetail(){
   const el=document.getElementById('txs');
   if(!list.length){el.innerHTML=`<div class="emp"><div class="ei">◌</div>${
     catFil?'這個分類本月沒有支出':'本月尚無支出'}</div>`;return;}
-  el.innerHTML=list.map(t=>`<div class="dr${t.pend?' pend':''}">
+  el.innerHTML=list.map(t=>{const sd=shortDesc(t.desc);return `<div class="dr${
+    t.pend?' pend':''}"${sd.full?' onclick="tgFull(event,this)" style="cursor:pointer"':''}>
     <span class="dr-i">${cEmo(t.cat)}</span>
-    <div class="dr-c"><div class="dr-t">${E(t.desc)||E(cNam(t.cat))}</div>
+    <div class="dr-c"><div class="dr-t">${E(sd.s)||E(cNam(t.cat))}${
+        sd.full?' <span class="pdot">⋯</span>':''}</div>
       <div class="dr-m">${t.ro?(t.src||t.card||'自動帶入')
         :t.date+(/^\d{1,2}:\d{2}$/.test(String(t.item||''))?' '+t.item:'')} · ${
-        E(cNam(t.cat))}${t.card&&t.card!=='現金'&&!t.ro?' · '+E(t.card):''}</div></div>
+        E(cNam(t.cat))}${t.card&&t.card!=='現金'&&!t.ro?' · '+E(t.card):''}</div>${
+        sd.full?`<div class="dfull" style="display:none">${E(sd.full)}</div>`:''}</div>
     <span class="dr-a out">−${F2(t.amt)}</span>
     ${t.pend?'<span class="pdot">同步中</span>':
       t.ro?`<span class="dr-x" style="opacity:.45">${
       t.src==='固定支出'?'🔁':t.card==='分期攤提'?'◷':'🛡️'}</span>`:
       `<button class="dr-x" onclick="openEdit(${t.row})">✎</button>
-       <button class="dr-x" onclick="delEx(${t.row})">✕</button>`}</div>`).join('');
+       <button class="dr-x" onclick="delEx(${t.row})">✕</button>`}</div>`;}).join('');
 }
 
 function rIncome(){
@@ -2310,7 +2361,7 @@ async function checkUpdate(manual){
       }
       try{sessionStorage.setItem('updTo',nv);}catch(e){}
       try{for(const k of Object.keys(localStorage))
-        if(k.indexOf(LS)===0)localStorage.removeItem(k);}catch(e){}
+        if(k.indexOf(LS)===0&&k!==KK)localStorage.removeItem(k);}catch(e){}
       tst('發現新版，更新中…');
       setTimeout(()=>location.reload(),600);
       return true;

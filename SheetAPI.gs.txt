@@ -99,9 +99,160 @@ function pickEmoji(name) {
 function doGet(e)  { return route(e); }
 function doPost(e) { return route(e); }
 
+/* ── 刷卡通知自動記帳 ─────────────────────────────────────────
+   iPhone 捷徑的「收到通知」自動化，把銀行 App 的推播原文送過來，
+   這裡負責解析金額、商家、卡別，猜分類，然後寫成一筆支出。
+   解析不出金額就不記，回傳原因，不會亂寫東西進表裡。 */
+
+// 商家 → 分類（比對到就用，沒比對到走 pickEmoji 猜）
+const SHOP_CAT = [
+  [/全聯|家樂福|美廉社|好市多|COSTCO|超市|頂好|大潤發/i, '🍽️ 飲食'],
+  [/7-?11|7-?ELEVEN|統一超商|全家|萊爾富|OK超商|便利商店/i, '🍽️ 飲食'],
+  [/星巴克|路易莎|cama|85度C|手搖|飲料|咖啡|茶/i,        '🍽️ 飲食'],
+  [/餐廳|小吃|麵|飯|食堂|鍋|燒肉|壽司|披薩|麥當勞|肯德基|摩斯/i, '🍽️ 飲食'],
+  [/加油|中油|台塑石油|停車|高鐵|台鐵|計程車|Uber|ETC|遠通/i, '🚗 汽車'],
+  [/藥局|診所|醫院|牙醫|健保/i,                           '💊 看醫生'],
+  [/屈臣氏|康是美|寶雅|POYA|美妝/i,                       '🛍️ 娛樂血拼'],
+  [/電信|中華電信|遠傳|台灣大哥大|Netflix|Spotify|YouTube|iCloud|Google/i, '📱 網路訂閱'],
+  [/書局|誠品|文具|補習|安親|才藝/i,                      '👶 小孩學習'],
+  [/蝦皮|momo|PChome|露天|博客來/i,                       '🛍️ 娛樂血拼'],
+];
+
+function pickShopCat(txt) {
+  for (let i = 0; i < SHOP_CAT.length; i++) {
+    if (SHOP_CAT[i][0].test(txt)) return SHOP_CAT[i][1];
+  }
+  return '';
+}
+
+// 從通知原文找出卡別，對應到使用者設定裡真正的卡片名稱
+function pickCardName(txt) {
+  const BANK = [[/國泰|CUBE/i, '國泰'], [/台新|Richart/i, '台新'],
+                [/中國信託|中信/,  '中國信託'], [/玉山/, '玉山'],
+                [/華南/, '華南'], [/聯邦/, '聯邦'], [/永豐/, '永豐']];
+  let key = '';
+  for (let i = 0; i < BANK.length; i++) if (BANK[i][0].test(txt)) { key = BANK[i][1]; break; }
+  if (!key) return { card: '', multi: false };
+  let list = [];
+  try { list = readCardList() || []; } catch (e) { list = []; }
+  let hit = list.filter(function (c) { return String(c).indexOf(key) > -1; });
+  // 刷卡通知不會是轉帳帳戶，先把「轉帳 ○○」排掉再判斷有沒有真的好幾張卡
+  const cardsOnly = hit.filter(function (c) { return String(c).indexOf('轉帳') !== 0; });
+  if (cardsOnly.length) hit = cardsOnly;
+  if (hit.length === 1) return { card: hit[0], multi: false };
+  if (hit.length > 1)  return { card: hit[0], multi: true };   // 同一家真的好幾張，先用第一張
+  return { card: key, multi: false };
+}
+
+function parseNotify(txt) {
+  const t = String(txt || '').replace(/\s+/g, ' ').trim();
+  if (!t) return { err: '通知是空的' };
+
+  // 不是消費的就跳過，免得把繳款、回饋也記成支出
+  if (/退款|刷退|取消交易|交易取消|繳款成功|已繳款|帳單金額|回饋|點數|中獎|驗證碼|OTP/.test(t)) {
+    return { skip: true, why: '這則不是消費通知' };
+  }
+
+  // 金額：先找有幣別的，再找「消費…元」，最後才找單純的「數字元」
+  let amt = 0;
+  const pats = [
+    /(?:NT\$|NTD|TWD|新臺幣|新台幣)\s*([\d,]+(?:\.\d+)?)/i,
+    /消費[^\d]{0,8}([\d,]+(?:\.\d+)?)/,
+    /([\d,]+(?:\.\d+)?)\s*元/
+  ];
+  for (let i = 0; i < pats.length; i++) {
+    const m = t.match(pats[i]);
+    if (m) { amt = parseFloat(m[1].replace(/,/g, '')); if (amt > 0) break; }
+  }
+  if (!(amt > 0)) return { err: '找不到金額，原文：' + t.slice(0, 60) };
+
+  // 商家
+  let shop = '';
+  const sp = [
+    /於\s*([^\s，,。;；]{2,20}?)\s*(?:消費|刷卡|交易)/,
+    /(?:商店|商家|特店|店家)\s*[:：]?\s*([^\s，,。;；]{2,20})/,
+    /消費[^\d]{0,4}(?:NT\$|TWD)?[\d,]+\s*元?\s*(?:於|＠|@)\s*([^\s，,。;；]{2,20})/
+  ];
+  for (let i = 0; i < sp.length; i++) {
+    const m = t.match(sp[i]);
+    if (m) { shop = m[1].trim(); break; }
+  }
+
+  const ci  = pickCardName(t);
+  const cat = pickShopCat(shop + ' ' + t) || (shop ? normCat(shop) : '💬 其他');
+  return { amt: amt, shop: shop, cat: cat, card: ci.card || '信用卡', multi: ci.multi };
+}
+
+function notifyAdd(p) {
+  const raw = p.text || p.body || '';
+  const r = parseNotify((p.title ? p.title + ' ' : '') + raw);
+  if (r.skip) return { ok: true, skipped: true, msg: r.why };
+  if (r.err)  return { ok: false, msg: r.err };
+
+  const n  = new Date();
+  const mm = ('0' + (n.getMonth() + 1)).slice(-2);
+  const dd = ('0' + n.getDate()).slice(-2);
+  const hh = ('0' + n.getHours()).slice(-2);
+  const mi = ('0' + n.getMinutes()).slice(-2);
+
+  const res = addExpense({
+    date: mm + '/' + dd,
+    cat:  r.cat,
+    desc: r.shop || '刷卡',
+    amt:  r.amt,
+    card: r.card,
+    item: hh + ':' + mi,
+    year: n.getFullYear(),
+    // 同一則通知被捷徑送兩次也只會記一筆
+    cid:  'ntf' + Utilities.base64EncodeWebSafe(
+            Utilities.computeDigest(Utilities.DigestAlgorithm.MD5,
+              mm + dd + '|' + r.amt + '|' + (r.shop || '') )).slice(0, 22)
+  });
+
+  return {
+    ok: true,
+    dup: !!res.dup,
+    msg: (res.dup ? '這筆已經記過了：' : '已記一筆：') +
+         (r.shop || '刷卡') + ' ' + r.amt + '（' + r.cat + '／' + r.card + '）' +
+         (r.multi ? '　※這家你有兩張卡，先記在第一張，要改請在 App 裡點 ✎' : '')
+  };
+}
+
+/* ── 金鑰保護 ─────────────────────────────────────────────────
+   部署成網頁應用程式之後，網址拿到的人都能讀寫這張表。
+   所以每個請求都要帶 tk=<金鑰>，對不上就擋掉。
+   金鑰存在「指令碼屬性」(api_token)，不寫死在程式碼裡。
+   enforce 沒設成 1 之前只記錄不阻擋，方便我先確認 App 有帶金鑰。 */
+function apiToken() {
+  try { return PropertiesService.getScriptProperties().getProperty('api_token') || ''; }
+  catch (e) { return ''; }
+}
+function enforcing() {
+  try { return PropertiesService.getScriptProperties().getProperty('enforce') === '1'; }
+  catch (e) { return false; }
+}
+function setupToken() {
+  const sp = PropertiesService.getScriptProperties();
+  let t = sp.getProperty('api_token');
+  if (!t) {
+    t = Utilities.getUuid().replace(/-/g, '') +
+        Math.random().toString(36).slice(2, 8);
+    sp.setProperty('api_token', t);
+  }
+  Logger.log('API 金鑰：' + t);
+  return t;
+}
+function checkToken(p) {
+  const want = apiToken();
+  if (!want) return;                       // 還沒設金鑰 → 不擋
+  if (String(p.tk || '') === want) return; // 對上了
+  if (enforcing()) throw new Error('金鑰不正確，這個請求被拒絕了');
+}
+
 function route(e) {
   const p = (e && e.parameter) || {};
   const action = p.action || 'read';
+  checkToken(p);
   // 年份：前端帶 year=2027 就讀 2027 的表，沒帶就用今年
   const y = parseInt(p.year, 10);
   YEAR = (y >= 2020 && y <= 2099) ? y : new Date().getFullYear();
@@ -123,6 +274,7 @@ function route(e) {
     if (action === 'initExtras') return json(initExtras());
     if (action === 'editExpense') return json(editExpense(p));
     if (action === 'setPaid')     return json(setPaid(p));
+    if (action === 'notify')      return json(notifyAdd(p));
     return json({ error: '未知操作: ' + action });
   } catch (err) {
     return json({ error: err.message });
