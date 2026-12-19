@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.19-a">
+<meta name="app-version" content="2026.12.19-b">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -555,6 +555,7 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
       <div class="si"><div class="sl">存款率</div><div class="sv" id="aR">—</div></div>
     </div>
   </div>
+  <div id="debtBox"></div>
   <div class="ct" style="margin:16px 3px 10px">帳戶餘額 <em>輸入即存檔</em></div>
   <div class="dl" id="accs"><div class="emp">載入中</div></div>
 </div></div>
@@ -1686,6 +1687,43 @@ function rIncome(){
         ${ro?'readonly':''} onchange="svIn(${r.row},this.value,this)"></div>`+note;}).join('');
 }
 
+/* ── 負債：車貸 ───────────────────────────────────────────────
+   2027/1 開始繳，總額 100 萬、60 期、每月 16,667（利息已先繳完）。
+   數字要改就改這裡。餘額會依「已繳幾期」自動遞減。 */
+const LOANS=[{name:'🚗 車貸',total:1000000,monthly:16667,n:60,y0:2027,m0:1}];
+
+function loanLeft(L,y,m){
+  const paid=Math.max(0,Math.min(L.n,(y-L.y0)*12+(m-L.m0)+1));  // 已繳期數
+  return {paid:paid,left:Math.max(0,L.total-L.monthly*paid)};
+}
+function rDebt(dep){
+  const box=document.getElementById('debtBox');
+  const act=LOANS.filter(L=>(yr>L.y0)||(yr===L.y0&&cm>=L.m0)||(yr===L.y0-1));
+  if(!act.length){box.innerHTML='';return 0;}
+  let sum=0;const rows=[];
+  act.forEach(L=>{
+    const started=(yr>L.y0)||(yr===L.y0&&cm>=L.m0);
+    const o=loanLeft(L,yr,cm);
+    const left=started?o.left:L.total;
+    if(started&&left<=0)return;          // 繳完就不用再顯示了
+    sum+=left;
+    rows.push(`<div class="lgr"><span class="lgn">${L.name}${
+      started?`　<span class="pdot">已繳 ${o.paid}/${L.n} 期</span>`
+             :`　<span class="pdot">${L.y0}/${L.m0} 開始</span>`}</span>
+      <span class="lgv neg">−${F2(left)}</span></div>`);});
+  if(!rows.length){box.innerHTML='';return 0;}
+  const net=dep-sum;
+  box.innerHTML=`<div class="ct" style="margin:16px 3px 10px">負債與淨資產</div>
+    <div class="card2"><div class="lg" style="margin-top:0">
+      <div class="lgr"><span class="lgn">存款合計</span><span class="lgv">${F2(dep)}</span></div>
+      ${rows.join('')}
+      <div class="lgr" style="border-top:1px solid var(--line);padding-top:9px;margin-top:2px">
+        <span class="lgn"><b>淨資產</b></span>
+        <span class="lgv ${net>=0?'':'neg'}" style="font-size:16px">${F2(net)}</span></div>
+    </div></div>`;
+  return sum;
+}
+
 function rAsset(){
   const t=D.assets.totals[cm]||0,p=D.assets.totals[cm-1]||0;
   const dl=(t&&p)?t-p:0,inc=D.income.months[cm]||0;
@@ -1696,6 +1734,7 @@ function rAsset(){
   const r=document.getElementById('aR');
   r.textContent=rt?rt.toFixed(0)+'%':'—';
   r.className='sv '+(rt>=30?'pos':rt>0?'gold':'neg');
+  rDebt(t);
   const el=document.getElementById('accs');
   if(!D.assets.accounts.length){el.innerHTML='<div class="emp">無資料</div>';return;}
   el.innerHTML=D.assets.accounts.map(a=>`<div class="ed">
