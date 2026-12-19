@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.19-c">
+<meta name="app-version" content="2026.12.19-d">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -1635,39 +1635,67 @@ function rPend(){
   if(!box)return;
   if(!PEND.length){box.innerHTML='';return;}
   const sum=PEND.reduce((s,x)=>s+x.amt,0);
-  box.innerHTML=`<div class="card2" style="margin-bottom:14px;padding:14px">
-    <div style="display:flex;align-items:center;gap:10px;cursor:pointer"
+  box.innerHTML=`<div class="card2" style="margin-bottom:14px;padding:16px">
+    <div style="display:flex;align-items:center;gap:12px;cursor:pointer"
          onclick="pendOpen=!pendOpen;rPend()">
-      <span style="font-size:20px">📥</span>
+      <span style="font-size:26px">📥</span>
       <div style="flex:1">
-        <div style="font-weight:800;color:var(--ink);font-size:15px">
+        <div style="font-weight:800;color:var(--ink);font-size:18px">
           ${PEND.length} 張發票等你決定</div>
-        <div style="font-size:12px;color:var(--mute);font-weight:600">
-          合計 ${F2(sum)}　·　點開一筆一筆處理</div>
+        <div style="font-size:14px;color:var(--mute);font-weight:600;margin-top:2px">
+          合計 ${F2(sum)}</div>
       </div>
-      <span style="color:var(--ink2);font-weight:800">${pendOpen?'收起':'展開'}</span>
+      <span style="color:var(--ink2);font-weight:800;font-size:16px">${pendOpen?'收起':'展開'}</span>
     </div>
-    ${pendOpen?`<div class="lg" style="margin-top:14px;gap:12px">${
-      PEND.slice(0,40).map((x,i)=>`<div style="border:1px solid var(--line);
-        border-radius:14px;padding:12px 13px">
-        <div style="display:flex;align-items:baseline;gap:8px">
-          <b style="flex:1;font-size:15px;color:var(--ink)">${E(x.shop)||'(無店名)'}</b>
-          <b style="font-size:16px;color:var(--rose)">−${F2(x.amt)}</b></div>
-        <div style="font-size:12px;color:var(--mute);font-weight:600;margin-top:3px">
-          ${E(x.date)} ${E(x.time)}　·　${E(x.cat)}　·　${E(x.carrier)}</div>
-        ${x.items?`<div style="font-size:12px;color:var(--slate);margin-top:6px;
-          line-height:1.6">${E(x.items)}</div>`:''}
-        ${x.hint?`<div style="font-size:12px;color:#B45309;background:#FEF3C7;
-          border-radius:9px;padding:7px 9px;margin-top:7px">${E(x.hint)}</div>`:''}
-        <div style="display:flex;gap:8px;margin-top:10px">
-          <button class="cf" style="flex:1;justify-content:center;background:var(--ink2);
-            color:#fff;border-color:var(--ink2)" onclick="pendDo(${x.row},'add')">加入記帳</button>
-          <button class="cf" style="flex:1;justify-content:center"
-            onclick="pendDo(${x.row},'skip')">忽略</button>
+    ${pendOpen?`<div style="margin-top:16px;display:flex;flex-direction:column;gap:14px">${
+      PEND.slice(0,40).map(x=>`<div style="border:1px solid var(--line);
+        border-radius:16px;padding:15px 15px 13px">
+        <div style="display:flex;align-items:baseline;gap:10px">
+          <b style="flex:1;font-size:18px;color:var(--ink);line-height:1.35">${
+            E(x.shop)||'(無店名)'}</b>
+          <b style="font-size:20px;color:var(--rose);white-space:nowrap">−${F2(x.amt)}</b></div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">
+          ${carBadge(x.carrier)}
+          <span style="font-size:14px;color:var(--slate);font-weight:600">${
+            E(x.date)} ${E(x.time)}</span>
+          <span style="font-size:14px;color:var(--slate);font-weight:600">· ${E(x.cat)}</span>
+        </div>
+        ${x.items?`<div style="font-size:14px;color:var(--slate);margin-top:9px;
+          line-height:1.7">${E(x.items)}</div>`:''}
+        ${x.hint?`<div style="font-size:14px;color:#8A5A00;background:#FEF3C7;
+          border-radius:11px;padding:9px 11px;margin-top:9px;line-height:1.6;
+          font-weight:600">${E(x.hint)}</div>`:''}
+        <div style="display:flex;gap:10px;margin-top:13px">
+          <button onclick="pendDo(${x.row},'add')" style="flex:1;border:0;
+            border-radius:13px;background:var(--ink2);color:#fff;font-size:17px;
+            font-weight:800;padding:14px 0;font-family:inherit">加入記帳</button>
+          <button onclick="pendDo(${x.row},'skip')" style="flex:1;
+            border:1px solid var(--line);border-radius:13px;background:var(--card);
+            color:var(--slate);font-size:17px;font-weight:800;padding:14px 0;
+            font-family:inherit">忽略</button>
         </div></div>`).join('')}${
       PEND.length>40?`<div class="emp">還有 ${PEND.length-40} 張，處理完會再出現</div>`:''}
     </div>`:''}
   </div>`;
+}
+
+/* 載具用顏色和好懂的名字區分，一眼就看得出這張是哪裡來的 */
+const CARRIER=[
+  [/^\/|手機條碼/,        '手機條碼','#2E6DA4','#E7F0F9'],
+  [/全聯/,                '全聯福利卡','#17A398','#E3F6F4'],
+  [/OPEN ?POINT|7-?11/i,  'OPEN POINT','#E8A33D','#FDF2DF'],
+  [/關網|yahoo/i,         '關網會員','#7E6BC4','#EFECF9'],
+  [/apple/i,              'Apple','#4C657E','#EDF1F5'],
+  [/gmail|youtube|google/i,'Google','#E2605F','#FCEAEA'],
+  [/ezpay|綠界|藍新/i,     'ezPay','#51B96B','#E8F6EC'],
+];
+function carBadge(c){
+  const t=String(c||'').trim();
+  if(!t)return '';
+  let nm=t,fg='#4C657E',bg='#EDF1F5';
+  for(const [re,n,f,b] of CARRIER){ if(re.test(t)){nm=n;fg=f;bg=b;break;} }
+  return `<span style="font-size:13px;font-weight:800;color:${fg};background:${bg};
+    border-radius:999px;padding:4px 11px;white-space:nowrap">${E(nm)}</span>`;
 }
 
 async function pendDo(row,act){
