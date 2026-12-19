@@ -158,7 +158,8 @@ function parseNotify(txt) {
   const pats = [
     /(?:NT\$|NTD|TWD|新臺幣|新台幣)\s*([\d,]+(?:\.\d+)?)/i,
     /消費[^\d]{0,8}([\d,]+(?:\.\d+)?)/,
-    /([\d,]+(?:\.\d+)?)\s*元/
+    /([\d,]+(?:\.\d+)?)\s*元/,
+    /\$\s*([\d,]+(?:\.\d+)?)/          // 台新那種「Chang Kung, 鹿港鎮 $500.00」
   ];
   for (let i = 0; i < pats.length; i++) {
     const m = t.match(pats[i]);
@@ -167,20 +168,51 @@ function parseNotify(txt) {
   if (!(amt > 0)) return { err: '找不到金額，原文：' + t.slice(0, 60) };
 
   // 商家
+  // 看起來像日期、時間、卡號的就不是店名
+  function looksLikeDate(x) {
+    return /^\d/.test(x) || /\d{1,2}[:：\-\/]\d{2}/.test(x) || /末\d|\d{4}$/.test(x);
+  }
   let shop = '';
   const sp = [
-    /於\s*([^\s，,。;；]{2,20}?)\s*(?:消費|刷卡|交易)/,
     /(?:商店|商家|特店|店家)\s*[:：]?\s*([^\s，,。;；]{2,20})/,
-    /消費[^\d]{0,4}(?:NT\$|TWD)?[\d,]+\s*元?\s*(?:於|＠|@)\s*([^\s，,。;；]{2,20})/
+    /於\s*([^\s，,。;；]{2,20}?)\s*(?:消費|刷卡|交易)/,
+    /消費[^\d]{0,4}(?:NT\$|TWD)?[\d,]+\s*元?\s*(?:於|＠|@)\s*([^\s，,。;；]{2,20})/,
+    // 「Chang Kung, 彰化縣鹿港鎮 $500.00」：$ 前面那段就是店名＋地點
+    /(?:^|\s)([^$\n]{2,30}?)\s*[,，]\s*[^$\n]{0,20}\s*\$\s*[\d,]/
   ];
   for (let i = 0; i < sp.length; i++) {
     const m = t.match(sp[i]);
-    if (m) { shop = m[1].trim(); break; }
+    if (m) {
+      let v = m[1].trim().replace(/^[\s,，]+|[\s,，]+$/g, '');
+      // 通知開頭通常是銀行名（推播標題），那不是店名，要去掉
+      v = v.replace(/^(台新銀行|台新|國泰世華|國泰|中國信託|中信|玉山銀行|玉山|台北富邦|富邦|華南銀行|華南|Richart\s*Life|Richart|永豐|聯邦)\s*/i, '').trim();
+      if (v && v.length >= 2 && !looksLikeDate(v)) { shop = v; break; }
+    }
   }
 
   const ci  = pickCardName(t);
-  const cat = pickShopCat(shop + ' ' + t) || (shop ? normCat(shop) : '💬 其他');
+  // 認不出來的店名不要拿去當新類別，否則預算頁會冒出一堆怪東西
+  const cat = pickShopCat(shop + ' ' + t) || '💬 其他';
   return { amt: amt, shop: shop, cat: cat, card: ci.card || '信用卡', multi: ci.multi };
+}
+
+// 同一筆消費的第二、三則通知如果帶了真店名，就把店名補到已經寫好的那一列，
+// 而不是丟掉（Richart 那則沒店名，台新那則才有「Chang Kung」）。
+function fillShopLater(cid, shop) {
+  if (!cid || !shop) return false;
+  try {
+    const c  = CacheService.getScriptCache();
+    const rw = parseInt(c.get('row_' + cid), 10);
+    if (!(rw > 0)) return false;
+    const sh = sheetFor(SH_EXPENSE);
+    if (!sh) return false;
+    const cur = String(sh.getRange(rw, 3).getValue() || '').trim();
+    if (cur && cur !== '刷卡') return false;        // 已經有像樣的店名就不覆蓋
+    sh.getRange(rw, 3).setValue(shop);
+    SpreadsheetApp.flush();
+    bustCacheFast();
+    return true;
+  } catch (e) { return false; }
 }
 
 function notifyAdd(p) {
@@ -195,6 +227,10 @@ function notifyAdd(p) {
   const hh = ('0' + n.getHours()).slice(-2);
   const mi = ('0' + n.getMinutes()).slice(-2);
 
+  const cid = 'ntf' + Utilities.base64EncodeWebSafe(
+        Utilities.computeDigest(Utilities.DigestAlgorithm.MD5,
+          mm + dd + '|' + r.amt)).slice(0, 22);
+
   const res = addExpense({
     date: mm + '/' + dd,
     cat:  r.cat,
@@ -204,15 +240,21 @@ function notifyAdd(p) {
     item: hh + ':' + mi,
     year: n.getFullYear(),
     // 同一則通知被捷徑送兩次也只會記一筆
-    cid:  'ntf' + Utilities.base64EncodeWebSafe(
-            Utilities.computeDigest(Utilities.DigestAlgorithm.MD5,
-              mm + dd + '|' + r.amt + '|' + (r.shop || '') )).slice(0, 22)
+    cid: cid
   });
+
+  let filled = false;
+  if (res.dup) {
+    filled = fillShopLater(cid, r.shop);        // 後到的通知有店名就補上去
+  } else if (res.row) {
+    try { CacheService.getScriptCache().put('row_' + cid, String(res.row), 600); }
+    catch (e) {}
+  }
 
   return {
     ok: true,
     dup: !!res.dup,
-    msg: (res.dup ? '這筆已經記過了：' : '已記一筆：') +
+    msg: (res.dup ? (filled ? '補上店名：' : '這筆已經記過了：') : '已記一筆：') +
          (r.shop || '刷卡') + ' ' + r.amt + '（' + r.cat + '／' + r.card + '）' +
          (r.multi ? '　※這家你有兩張卡，先記在第一張，要改請在 App 裡點 ✎' : '')
   };
@@ -1274,7 +1316,7 @@ function addExpense(p) {
   }
   SpreadsheetApp.flush();
   bustCacheFast();
-  return { ok: true, expenses: allExpenses() };
+  return { ok: true, row: pos, expenses: allExpenses() };
 }
 
 // ── 編輯一筆支出 ────────────────────────────────────────────
