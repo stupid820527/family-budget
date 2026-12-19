@@ -118,7 +118,38 @@ const SHOP_CAT = [
   [/蝦皮|momo|PChome|露天|博客來/i,                       '🛍️ 娛樂血拼'],
 ];
 
-function pickShopCat(txt) {
+/* ── 會學習的商家對照表 ───────────────────────────────────────
+   推播只給店名（像「Chang Kung」），看不出是加油站還是餐廳。
+   所以：使用者在 App 裡改過一次分類，就把「店名 → 分類」記起來，
+   下次同一家店自動歸對。存在指令碼屬性，不佔工作表。 */
+function shopMap() {
+  try {
+    const j = PropertiesService.getScriptProperties().getProperty('shopcat');
+    return j ? JSON.parse(j) : {};
+  } catch (e) { return {}; }
+}
+function learnShopCat(shop, cat) {
+  const k = String(shop || '').trim().toLowerCase();
+  if (!k || k.length > 30 || !cat) return;
+  if (/\d\s*\*\s*\d|=\d/.test(k)) return;      // 發票品項清單不是店名
+  try {
+    const sp = PropertiesService.getScriptProperties();
+    const m  = shopMap();
+    if (m[k] === cat) return;
+    m[k] = cat;
+    const keys = Object.keys(m);
+    if (keys.length > 400) delete m[keys[0]];     // 不要無限長大
+    sp.setProperty('shopcat', JSON.stringify(m));
+  } catch (e) {}
+}
+
+function pickShopCat(txt, shop) {
+  // 先查學過的，再查內建的連鎖店規則
+  const k = String(shop || '').trim().toLowerCase();
+  if (k) {
+    const m = shopMap();
+    if (m[k]) return m[k];
+  }
   for (let i = 0; i < SHOP_CAT.length; i++) {
     if (SHOP_CAT[i][0].test(txt)) return SHOP_CAT[i][1];
   }
@@ -192,7 +223,7 @@ function parseNotify(txt) {
 
   const ci  = pickCardName(t);
   // 認不出來的店名不要拿去當新類別，否則預算頁會冒出一堆怪東西
-  const cat = pickShopCat(shop + ' ' + t) || '💬 其他';
+  const cat = pickShopCat(shop + ' ' + t, shop) || '💬 其他';
   return { amt: amt, shop: shop, cat: cat, card: ci.card || '信用卡', multi: ci.multi };
 }
 
@@ -1332,7 +1363,10 @@ function editExpense(p) {
   if (!cat || isNaN(amt) || amt <= 0) throw new Error('資料不完整');
 
   const y = parseInt(p.year, 10) || YEAR;
-  sh.getRange(row, 1, 1, 7).setValues([[date, cat, String(p.desc || ''), amt,
+  const desc = String(p.desc || '');
+  // 使用者親手改的分類最準，把「這家店屬於哪一類」學起來，下次自動歸對
+  if (desc) learnShopCat(desc, cat);
+  sh.getRange(row, 1, 1, 7).setValues([[date, cat, desc, amt,
     String(p.card || '現金'), y + '/' + date.slice(0, 2), String(p.item || '')]]);
   sh.getRange(row, 1).setNumberFormat('@');
   sh.getRange(row, 6).setNumberFormat('@');
