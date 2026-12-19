@@ -2317,7 +2317,7 @@ function invFetch(p) {
   }
 
   const rows = [];
-  let total = 0;
+  let total = 0, merged = 0;
   for (let pi = 0; pi < periods.length; pi++) {
     let page = 1;
     while (true) {
@@ -2334,8 +2334,18 @@ function invFetch(p) {
         const tm  = dt.slice(11, 16);                        // HH:MM
         const amt = Math.round(parseFloat(inv.price || 0));
         if (!(amt > 0)) continue;
-        rows.push([num, d, tm, invShopName(inv), amt, carrierLabel(inv),
-                   invItemsText(inv), invGuessCat(inv), '待確認',
+        const shop = invShopName(inv), items = invItemsText(inv);
+        // 刷卡通知已經記過的，直接把品項補上去，不進待確認
+        const mr = mergeToCard(d, amt, shop, items, dt.slice(0, 4));
+        if (mr) {
+          merged++;
+          rows.push([num, d, tm, shop, amt, carrierLabel(inv),
+                     items, invGuessCat(inv), '已併入刷卡',
+                     '✅ 併入第 ' + mr + ' 列（刷卡通知那筆），品項已補上']);
+          continue;
+        }
+        rows.push([num, d, tm, shop, amt, carrierLabel(inv),
+                   items, invGuessCat(inv), '待確認',
                    dupHint(d, amt, dt.slice(0, 4))]);
       }
       const pg = t.paging || {};
@@ -2347,10 +2357,55 @@ function invFetch(p) {
     sh.getRange(sh.getLastRow() + 1, 1, rows.length, PEND_HEAD.length).setValues(rows);
     SpreadsheetApp.flush();
   }
-  return { ok: true, scanned: total, added: rows.length, periods: periods };
+  return { ok: true, scanned: total, added: rows.length - merged,
+           merged: merged, periods: periods };
 }
 
 /* 這張發票是不是已經被刷卡通知記過了？同一天同金額就提醒一下。 */
+// MM/DD 加減幾天
+function shiftMMDD(mmdd, off) {
+  const m = parseInt(mmdd.slice(0, 2), 10), d = parseInt(mmdd.slice(3), 10);
+  const t = new Date(2000, m - 1, d + off);
+  return ('0' + (t.getMonth() + 1)).slice(-2) + '/' + ('0' + t.getDate()).slice(-2);
+}
+
+// 這張發票是不是刷卡通知already記過的那一筆？是的話把品項補上去，不用再進待確認
+// 條件：金額一樣 + 日期前後一天內 + 付款方式是信用卡（＝捷徑記的）+ 只找到一筆
+function mergeToCard(mmdd, amt, shop, items, year) {
+  try {
+    const sh = sheetFor(SH_EXPENSE);
+    if (!sh) return 0;
+    const last = sh.getLastRow();
+    if (last < 3) return 0;
+    const y0 = parseInt(year, 10);
+    // 候選日期要連年份一起算，不然 12/31 會誤併到同一年 1 月 1 日那筆
+    const cand = {};
+    cand[mmdd + '@' + y0] = 1;
+    for (const off of [-1, 1]) {
+      const d2 = shiftMMDD(mmdd, off);
+      let y2 = y0;
+      if (mmdd.slice(0, 2) === '12' && d2.slice(0, 2) === '01') y2 = y0 + 1;
+      if (mmdd.slice(0, 2) === '01' && d2.slice(0, 2) === '12') y2 = y0 - 1;
+      cand[d2 + '@' + y2] = 1;
+    }
+    const v = sh.getRange(3, 1, last - 2, 7).getValues();
+    const hit = [];
+    for (let i = 0; i < v.length; i++) {
+      const d = String(v[i][0]).trim();
+      if (!cand[d + '@' + rowYear(v[i][5])]) continue;
+      if (Math.round(parseFloat(v[i][3] || 0)) !== amt) continue;
+      const card = String(v[i][4] || '').trim();
+      if (!card || card === '現金' || card === '載具') continue;   // 只併刷卡那筆
+      hit.push(i + 3);
+    }
+    if (hit.length !== 1) return 0;          // 找不到、或有兩筆分不清，就不要亂併
+    const r = hit[0];
+    const txt = shop + (items ? ' · ' + items : '');
+    sh.getRange(r, 3).setValue(txt);
+    return r;
+  } catch (e) { return 0; }
+}
+
 function dupHint(mmdd, amt, year) {
   try {
     const sh = sheetFor(SH_EXPENSE);
