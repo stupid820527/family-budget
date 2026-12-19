@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.19-j">
+<meta name="app-version" content="2026.12.19-k">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -1772,11 +1772,18 @@ function rPend(){
           border-radius:11px;padding:9px 11px;margin-top:9px;line-height:1.6;
           font-weight:600">${E(x.hint)}</div>`:''}
         <div style="display:flex;align-items:center;gap:9px;margin-top:11px">
-          <span style="font-size:14px;color:var(--mute);font-weight:700">分類</span>
+          <span style="font-size:14px;color:var(--mute);font-weight:700;flex:0 0 32px">分類</span>
           <select onchange="pendCat(${x.row},this.value)" style="flex:1;font-size:16px;
             font-weight:700;color:var(--ink);background:var(--sky);border:1px solid var(--line);
             border-radius:12px;padding:11px 12px;font-family:inherit">${
             catOpts(x.cat)}</select>
+        </div>
+        <div style="display:flex;align-items:center;gap:9px;margin-top:9px">
+          <span style="font-size:14px;color:var(--mute);font-weight:700;flex:0 0 32px">付款</span>
+          <select onchange="pendPay(${x.row},this.value)" style="flex:1;font-size:16px;
+            font-weight:700;color:var(--ink);background:var(--sky);border:1px solid var(--line);
+            border-radius:12px;padding:11px 12px;font-family:inherit">${
+            payOpts(x.card||guessPay(x))}</select>
         </div>
         <div style="display:flex;gap:10px;margin-top:11px">
           <button onclick="pendDo(${x.row},'add')" style="flex:1;border:0;
@@ -1803,6 +1810,35 @@ function pendCat(row,v){
   const x=PEND.find(y=>y.row===row);
   if(x)x.cat=v;
 }
+function pendPay(row,v){
+  const x=PEND.find(y=>y.row===row);
+  if(x)x.card=v;
+}
+/* 付款方式下拉 */
+function payOpts(cur){
+  const list=(D.cardList||['現金']).slice();
+  if(list.indexOf('載具')<0)list.push('載具');
+  if(cur&&list.indexOf(cur)<0)list.unshift(cur);
+  return list.map(c=>`<option value="${E(c)}"${c===cur?' selected':''}>${E(c)}</option>`).join('');
+}
+/* 猜付款方式：同一家店上次怎麼付的，就先選那個 */
+function guessPay(x){
+  const shop=String(x.shop||'').trim();
+  if(shop){
+    let best=null;
+    for(const m in D.expenses)for(const c in D.expenses[m])
+      for(const t of D.expenses[m][c].items){
+        if(t.ro)continue;
+        const d=String(t.desc||'');
+        if(d.indexOf(shop)<0&&shop.indexOf(d)<0)continue;
+        const card=String(t.card||'').trim();
+        if(!card||card==='載具')continue;
+        if(!best||(t.date>best.date))best={date:t.date,card:card};
+      }
+    if(best)return best.card;
+  }
+  return '現金';
+}
 
 async function pendDo(row,act){
   const i=PEND.findIndex(x=>x.row===row);
@@ -1811,7 +1847,8 @@ async function pendDo(row,act){
   PEND.splice(i,1); rPend();                       // 先從畫面拿掉，不用等
   tst(act==='add'?`已加入 ${x.shop||''} ${F(x.amt)}`:'已忽略');
   try{
-    const j=await api({action:'pendDecide',row:row,act:act,cat:x.cat,year:String(yr)});
+    const j=await api({action:'pendDecide',row:row,act:act,cat:x.cat,
+      card:x.card||guessPay(x),year:String(yr)});
     if(j&&j.expenses){D.expenses=j.expenses;syncCats();saveCache();rAll();}
   }catch(e){ tst('沒成功，重新整理看看'); loadPend(true); }
 }
