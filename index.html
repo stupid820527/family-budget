@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.19-f">
+<meta name="app-version" content="2026.12.19-g">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -447,6 +447,16 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
 .pdot{font-size:12px;color:var(--mute)}
 .ro{font-size:11px;color:var(--mute);background:#F1F7FD;border:1px solid var(--line);
   border-radius:6px;padding:2px 7px;letter-spacing:.04em;font-weight:500}
+.tl{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);cursor:pointer}
+.tl:last-of-type{border-bottom:none}
+.tlm{flex:0 0 44px;text-align:center;font-size:13px;font-weight:700;color:var(--mute);
+  background:var(--sky);border-radius:8px;padding:5px 0}
+.tld{flex:1;min-width:0}
+.tldn{font-size:16px;font-weight:600;line-height:1.35;word-break:break-all}
+.tlsub{font-size:13px;color:var(--mute);margin-top:2px}
+.tla{flex:0 0 auto;font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
+.tlmore{text-align:center;padding:12px;font-size:15px;font-weight:700;color:var(--ink2);cursor:pointer}
+
 </style>
 </head>
 <body>
@@ -1413,6 +1423,8 @@ function useFav(i){
 }
 
 /* ── 提醒：類別快爆了、常態支出這個月還沒記 ───────────────── */
+/* 這些不拿來提醒「是不是忘了記」—— 不是固定帳單，提醒也沒意義 */
+const SKIP_NAG=/醫|藥|診所|掛號|看病|健檢|牙|飲食|吃|餐|紅包|禮金/;
 function smartAlerts(){
   const out=[],n=new Date();
   if(cm!==n.getMonth()+1)return out;
@@ -1440,8 +1452,12 @@ function smartAlerts(){
       if(t.ro)continue;
       const d=String(t.desc||'').trim();
       if(!d||d.length>10||/\d\s*\*\s*\d|=\d/.test(d))continue;
-      if(!seen[d])seen[d]={ms:{},cat:c,amt:t.amt,days:[]};
-      seen[d].ms[parseInt(m,10)]=1;seen[d].cat=c;seen[d].amt=t.amt;
+      if(SKIP_NAG.test(d)||SKIP_NAG.test(c))continue;   // 看醫生這種不提醒
+      if(!seen[d])seen[d]={ms:{},cat:c,amt:t.amt,days:[],amts:[],n:{}};
+      const mi=parseInt(m,10);
+      seen[d].ms[mi]=1;seen[d].cat=c;seen[d].amt=t.amt;
+      seen[d].n[mi]=(seen[d].n[mi]||0)+1;              // 那個月出現幾筆
+      seen[d].amts.push(t.amt);
       const dd=parseInt(String(t.date).split('/')[1],10);
       if(dd)seen[d].days.push(dd);
     }
@@ -1453,13 +1469,18 @@ function smartAlerts(){
     if(s.ms[cm])continue;
     const hit=prev.filter(m=>s.ms[m]).length;
     if(hit<prev.length)continue;                       // 要連續每個月都有
+    // 真正的固定支出一個月只會出現一次；一個月好幾筆的是隨手打的品名，不是帳單
+    if(prev.some(m=>(s.n[m]||0)>1))continue;
+    // 金額要穩定，忽高忽低的不是固定帳單
+    const hiA=Math.max.apply(null,s.amts),loA=Math.min.apply(null,s.amts);
+    if(!loA||hiA>loA*1.6)continue;
     const avg=Math.round(s.days.reduce((a,b)=>a+b,0)/s.days.length);
     if(n.getDate()>=avg)miss.push({d:d,s:s,avg:avg});
   }
   miss.sort((a,b)=>b.s.amt-a.s.amt);
   miss.slice(0,2).forEach(x=>out.push({cs:'warn',t:'是不是忘了記',
-    m:`${cEmo(x.s.cat)} ${E(x.d)} 這個月還沒有`,
-    s:`前 ${prev.length} 個月都有，通常 ${x.avg} 號左右記，約 ${F2(x.s.amt)}`}));
+    m:`${cEmo(x.s.cat)}「${E(x.d)}」這個月還沒記`,
+    s:`前 ${prev.length} 個月每月一筆，都在 ${x.avg} 號左右，約 ${F2(x.s.amt)}`}));
   return out;
 }
 
@@ -2357,7 +2378,44 @@ function rTrend(){
           <span class="lgv">${hi} 月 · ${F2(v[hi-1])}</span></div>`:''}
         ${lo&&lo!==hi?`<div class="lgr"><span class="lgn">花最少</span>
           <span class="lgv">${lo} 月 · ${F2(v[lo-1])}</span></div>`:''}
-      </div></div>`;
+      </div></div>
+    ${trendList()}`;
+}
+
+/* 這個類別全年到底花了什麼 —— 全部明細，由大到小 */
+let trendAll=false;
+function tgTrendAll(){trendAll=!trendAll;rTrend();}
+function trendList(){
+  const all=[];
+  for(let m=1;m<=12;m++){
+    const c=(D.expenses[m]||{})[trendCat];
+    if(!c)continue;
+    for(const t of c.items) all.push({m:m,date:t.date,amt:t.amt,desc:t.desc,card:t.card,ro:t.ro});
+  }
+  if(!all.length)return '';
+  all.sort((a,b)=>b.amt-a.amt);
+  const sum=all.reduce((a,b)=>a+b.amt,0);
+  const CAP=15;
+  const show=trendAll?all:all.slice(0,CAP);
+  const rest=all.length-show.length;
+  const restSum=all.slice(show.length).reduce((a,b)=>a+b.amt,0);
+  return `<div class="ct" style="margin:16px 3px 10px">全年花了什麼
+      <em style="font-weight:600">共 ${all.length} 筆 · ${F2(sum)}</em></div>
+    <div class="card2" style="padding:4px 0">
+      ${show.map(t=>{
+        const d=shortDesc(t.desc);
+        return `<div class="tl" onclick="tgFull(event,this)">
+          <div class="tlm" onclick="event.stopPropagation();cm=${t.m};rAll();">${t.m}月</div>
+          <div class="tld">
+            <div class="tldn">${E(d.s)||'（沒寫品名）'}</div>
+            <div class="tlsub">${E(t.date)}${t.card?' · '+E(t.card):''}${t.ro?' · 固定':''}</div>
+            ${d.full?`<div class="dfull" style="display:none">${E(d.full)}</div>`:''}
+          </div>
+          <div class="tla">${F2(t.amt)}</div></div>`;}).join('')}
+      ${rest>0?`<div class="tlmore" onclick="tgTrendAll()">
+        還有 ${rest} 筆 · ${F2(restSum)} ，點這裡全部展開 ▾</div>`:''}
+      ${trendAll&&all.length>CAP?`<div class="tlmore" onclick="tgTrendAll()">收合 ▴</div>`:''}
+    </div>`;
 }
 
 /* ── 每日花費：平均、最貴的一天、平日 vs 週末 ─────────────── */
@@ -2405,9 +2463,6 @@ function rDaily(){
       <div class="lgr"><span class="lgn">平均每天</span><span class="lgv">${F2(avg)}</span></div>
       <div class="lgr"><span class="lgn">最貴的一天</span>
         <span class="lgv">${cm}/${hi}（${W[new Date(yr,cm-1,hi).getDay()]}）· ${F2(h.sum)}</span></div>
-      ${h.top?`<div class="lgr"><span class="lgn" style="padding-left:12px;
-        color:var(--mute);font-weight:600">主要是 ${E(shortDesc(h.top.desc).s)||E(cNam(h.top.cat))}
-        ${F2(h.top.amt)}</span></div>`:''}
       <div class="lgr"><span class="lgn">平日平均</span><span class="lgv">${
         F2(wkN?Math.round(wk/wkN):0)}</span></div>
       <div class="lgr"><span class="lgn">週末平均</span><span class="lgv">${
