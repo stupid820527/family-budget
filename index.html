@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.19-e">
+<meta name="app-version" content="2026.12.19-f">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -588,8 +588,13 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
 <div class="pg" id="pg-chart"><div class="wrap">
   <div id="yrTop"></div>
 
-  <div class="ct" style="margin:18px 3px 10px"><span id="pieT">本月支出分布</span></div>
+  <div class="ct" style="margin:18px 3px 10px"><span id="pieT">本月支出分布</span>
+    <em style="font-weight:600">點類別看全年走勢</em></div>
   <div class="card2" id="pie"></div>
+  <div id="trend"></div>
+
+  <div class="ct" style="margin:18px 3px 10px"><span id="dayT">本月每日花費</span></div>
+  <div class="card2" id="daily"></div>
 
   <div class="ct" style="margin:18px 3px 10px"><span>一整年每月支出</span></div>
   <div class="card2" id="bars"></div>
@@ -2309,11 +2314,105 @@ function donut(rows,total){
         font-weight="700" letter-spacing="1">合計</text>
       <text x="70" y="82" text-anchor="middle" font-size="15" fill="#16324C"
         font-weight="800">${F2(total)}</text></svg></div>
-    <div class="lg">${rows.map((x,i)=>`<div class="lgr">
+    <div class="lg">${rows.map((x,i)=>`<div class="lgr"${x.c?` onclick="pickTrend(${
+        JSON.stringify(x.c).replace(/"/g,'&quot;')})" style="cursor:pointer"`:''}>
       <span class="lgd" style="background:${PAL[i%PAL.length]}"></span>
-      <span class="lgn">${x.n}</span>
+      <span class="lgn">${x.n}${x.c?' ›':''}</span>
       <span class="lgv">${F2(x.v)}</span>
       <span class="lgp">${(x.v/total*100).toFixed(1)}%</span></div>`).join('')}</div>`;
+}
+
+/* ── 點某一類看它全年怎麼走 ─────────────────────────────── */
+let trendCat=null;
+function pickTrend(c){ trendCat=(trendCat===c)?null:c; rTrend();
+  const el=document.getElementById('trend');
+  if(trendCat&&el)el.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+function rTrend(){
+  const el=document.getElementById('trend');
+  if(!el)return;
+  if(!trendCat){el.innerHTML='';return;}
+  const v=[];
+  for(let m=1;m<=12;m++) v.push(((D.expenses[m]||{})[trendCat]||{}).total||0);
+  const mx=Math.max.apply(null,v)||1;
+  const nz=v.filter(x=>x>0);
+  const sum=v.reduce((a,b)=>a+b,0);
+  const avg=nz.length?Math.round(sum/nz.length):0;
+  const hi=v.indexOf(Math.max.apply(null,v))+1;
+  const lo=nz.length?v.indexOf(Math.min.apply(null,nz))+1:0;
+  el.innerHTML=`<div class="ct" style="margin:16px 3px 10px">
+      ${cEmo(trendCat)} ${E(cNam(trendCat))} 全年走勢
+      <em style="font-weight:600;cursor:pointer" onclick="pickTrend(null)">收起</em></div>
+    <div class="card2">
+      <div class="bw">${v.map((x,i)=>`<div class="bcol${i+1===cm?' cur':''}"
+        onclick="cm=${i+1};rAll();" title="${i+1}月 ${F2(x)}">
+        ${x?`<span class="bvl">${x>=10000?Math.round(x/1000)+'k':F2(x)}</span>`:''}
+        <span class="bbar" style="height:${x?Math.max(3,x/mx*78):0}%"></span>
+        <span class="blb">${i+1}</span></div>`).join('')}</div>
+      <div class="lg" style="margin-top:6px">
+        <div class="lgr"><span class="lgn">全年合計</span><span class="lgv">${F2(sum)}</span></div>
+        <div class="lgr"><span class="lgn">有花的 ${nz.length} 個月平均</span>
+          <span class="lgv">${F2(avg)}</span></div>
+        ${hi?`<div class="lgr"><span class="lgn">花最多</span>
+          <span class="lgv">${hi} 月 · ${F2(v[hi-1])}</span></div>`:''}
+        ${lo&&lo!==hi?`<div class="lgr"><span class="lgn">花最少</span>
+          <span class="lgv">${lo} 月 · ${F2(v[lo-1])}</span></div>`:''}
+      </div></div>`;
+}
+
+/* ── 每日花費：平均、最貴的一天、平日 vs 週末 ─────────────── */
+function rDaily(){
+  const el=document.getElementById('daily');
+  if(!el)return;
+  document.getElementById('dayT').textContent=`${cm} 月每日花費`;
+  const md=D.expenses[cm]||{};
+  const byDay={};
+  for(const c in md)for(const t of md[c].items){
+    if(t.ro)continue;                     // 保險、分期那種整月一筆的不算日花費
+    const d=parseInt(String(t.date).split('/')[1],10);
+    if(!d)continue;
+    if(!byDay[d])byDay[d]={sum:0,top:null};
+    byDay[d].sum+=t.amt;
+    if(!byDay[d].top||t.amt>byDay[d].top.amt)byDay[d].top={amt:t.amt,desc:t.desc,cat:c};
+  }
+  const days=Object.keys(byDay).map(Number).sort((a,b)=>a-b);
+  if(!days.length){el.innerHTML='<div class="emp">本月還沒有日常消費</div>';return;}
+  const n=new Date(), dim=new Date(yr,cm,0).getDate();
+  const elapsed=(yr===n.getFullYear()&&cm===n.getMonth()+1)?n.getDate():dim;
+  const sum=days.reduce((s,d)=>s+byDay[d].sum,0);
+  const avg=Math.round(sum/Math.max(elapsed,1));
+  let wk=0,wkN=0,we=0,weN=0;
+  for(let d=1;d<=elapsed;d++){
+    const w=new Date(yr,cm-1,d).getDay();
+    const v=(byDay[d]||{}).sum||0;
+    if(w===0||w===6){we+=v;weN++;}else{wk+=v;wkN++;}
+  }
+  const hi=days.reduce((a,d)=>byDay[d].sum>byDay[a].sum?d:a,days[0]);
+  const h=byDay[hi];
+  const mx=Math.max.apply(null,days.map(d=>byDay[d].sum))||1;
+  const W=['日','一','二','三','四','五','六'];
+  el.innerHTML=`<div class="bw" style="height:110px">${
+    Array.from({length:elapsed},(_,i)=>i+1).map(d=>{
+      const v=(byDay[d]||{}).sum||0, w=new Date(yr,cm-1,d).getDay();
+      return `<div class="bcol${d===hi?' cur':''}" title="${cm}/${d} ${F2(v)}"
+        style="min-width:4px"><span class="bbar" style="height:${v?Math.max(3,v/mx*86):0}%;
+        ${(w===0||w===6)&&d!==hi?'background:var(--sky2);opacity:.75':''}"></span></div>`;
+    }).join('')}</div>
+    <div style="display:flex;justify-content:space-between;font-size:11px;
+      color:var(--mute);font-weight:700;margin:-4px 0 10px">
+      <span>1</span><span>${Math.ceil(elapsed/2)}</span><span>${elapsed}</span></div>
+    <div class="lg" style="border-top:1px solid var(--line);padding-top:12px">
+      <div class="lgr"><span class="lgn">平均每天</span><span class="lgv">${F2(avg)}</span></div>
+      <div class="lgr"><span class="lgn">最貴的一天</span>
+        <span class="lgv">${cm}/${hi}（${W[new Date(yr,cm-1,hi).getDay()]}）· ${F2(h.sum)}</span></div>
+      ${h.top?`<div class="lgr"><span class="lgn" style="padding-left:12px;
+        color:var(--mute);font-weight:600">主要是 ${E(shortDesc(h.top.desc).s)||E(cNam(h.top.cat))}
+        ${F2(h.top.amt)}</span></div>`:''}
+      <div class="lgr"><span class="lgn">平日平均</span><span class="lgv">${
+        F2(wkN?Math.round(wk/wkN):0)}</span></div>
+      <div class="lgr"><span class="lgn">週末平均</span><span class="lgv">${
+        F2(weN?Math.round(we/weN):0)}</span></div>
+    </div>`;
 }
 
 function rCharts(){
@@ -2321,7 +2420,7 @@ function rCharts(){
 
   // ① 本月分類分布
   document.getElementById('pieT').textContent=`${cm} 月支出分布`;
-  let rows=Object.keys(md).map(c=>({n:cEmo(c)+' '+cNam(c),v:md[c].total}))
+  let rows=Object.keys(md).map(c=>({n:cEmo(c)+' '+cNam(c),v:md[c].total,c:c}))
     .filter(x=>x.v>0).sort((a,b)=>b.v-a.v);
   if(rows.length>9){                       // 太細碎的併成「其餘」
     const rest=rows.slice(9).reduce((s,x)=>s+x.v,0);
@@ -2329,6 +2428,7 @@ function rCharts(){
   }
   document.getElementById('pie').innerHTML=
     donut(rows,rows.reduce((s,x)=>s+x.v,0));
+  rTrend(); rDaily();
 
   // ② 一整年每月支出
   const mt=[];for(let m=1;m<=12;m++){
