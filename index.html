@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.19-b">
+<meta name="app-version" content="2026.12.19-c">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -527,6 +527,7 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
       <button class="sb" id="sb-amt" onclick="setSort('amt')">金額 ↓</button>
     </span>
   </div>
+  <div id="pendBox"></div>
   <div class="cfil" id="cfil"></div>
   <div class="dl" id="txs"><div class="emp">載入中</div></div>
 </div></div>
@@ -988,6 +989,7 @@ async function loadAll(m){
       }
     }catch(e){}
     booted=true;
+    setTimeout(()=>loadPend(true),1500);   // 背景抓待確認發票，不擋首屏
   }
 
   if(m)tst('更新中…');
@@ -1614,6 +1616,70 @@ function setCatFil(c){
   catFil=(catFil===c)?null:c;
   rDetail();
   document.getElementById('txs').scrollIntoView({block:'nearest'});
+}
+
+/* ── 發票待確認 ───────────────────────────────────────────────
+   從發票存摺抓回來的發票不會直接入帳，先排在這裡讓她一筆一筆決定。 */
+let PEND=[],pendOpen=false;
+
+async function loadPend(quiet){
+  try{
+    const j=await api({action:'pending'});
+    PEND=(j&&j.pending)||[];
+  }catch(e){ if(!quiet)tst('抓不到待確認發票'); PEND=[]; }
+  rPend();
+}
+
+function rPend(){
+  const box=document.getElementById('pendBox');
+  if(!box)return;
+  if(!PEND.length){box.innerHTML='';return;}
+  const sum=PEND.reduce((s,x)=>s+x.amt,0);
+  box.innerHTML=`<div class="card2" style="margin-bottom:14px;padding:14px">
+    <div style="display:flex;align-items:center;gap:10px;cursor:pointer"
+         onclick="pendOpen=!pendOpen;rPend()">
+      <span style="font-size:20px">📥</span>
+      <div style="flex:1">
+        <div style="font-weight:800;color:var(--ink);font-size:15px">
+          ${PEND.length} 張發票等你決定</div>
+        <div style="font-size:12px;color:var(--mute);font-weight:600">
+          合計 ${F2(sum)}　·　點開一筆一筆處理</div>
+      </div>
+      <span style="color:var(--ink2);font-weight:800">${pendOpen?'收起':'展開'}</span>
+    </div>
+    ${pendOpen?`<div class="lg" style="margin-top:14px;gap:12px">${
+      PEND.slice(0,40).map((x,i)=>`<div style="border:1px solid var(--line);
+        border-radius:14px;padding:12px 13px">
+        <div style="display:flex;align-items:baseline;gap:8px">
+          <b style="flex:1;font-size:15px;color:var(--ink)">${E(x.shop)||'(無店名)'}</b>
+          <b style="font-size:16px;color:var(--rose)">−${F2(x.amt)}</b></div>
+        <div style="font-size:12px;color:var(--mute);font-weight:600;margin-top:3px">
+          ${E(x.date)} ${E(x.time)}　·　${E(x.cat)}　·　${E(x.carrier)}</div>
+        ${x.items?`<div style="font-size:12px;color:var(--slate);margin-top:6px;
+          line-height:1.6">${E(x.items)}</div>`:''}
+        ${x.hint?`<div style="font-size:12px;color:#B45309;background:#FEF3C7;
+          border-radius:9px;padding:7px 9px;margin-top:7px">${E(x.hint)}</div>`:''}
+        <div style="display:flex;gap:8px;margin-top:10px">
+          <button class="cf" style="flex:1;justify-content:center;background:var(--ink2);
+            color:#fff;border-color:var(--ink2)" onclick="pendDo(${x.row},'add')">加入記帳</button>
+          <button class="cf" style="flex:1;justify-content:center"
+            onclick="pendDo(${x.row},'skip')">忽略</button>
+        </div></div>`).join('')}${
+      PEND.length>40?`<div class="emp">還有 ${PEND.length-40} 張，處理完會再出現</div>`:''}
+    </div>`:''}
+  </div>`;
+}
+
+async function pendDo(row,act){
+  const i=PEND.findIndex(x=>x.row===row);
+  if(i<0)return;
+  const x=PEND[i];
+  PEND.splice(i,1); rPend();                       // 先從畫面拿掉，不用等
+  tst(act==='add'?`已加入 ${x.shop||''} ${F(x.amt)}`:'已忽略');
+  try{
+    const j=await api({action:'pendDecide',row:row,act:act,cat:x.cat,year:String(yr)});
+    if(j&&j.expenses){D.expenses=j.expenses;syncCats();saveCache();rAll();}
+  }catch(e){ tst('沒成功，重新整理看看'); loadPend(true); }
 }
 
 function rDetail(){

@@ -15,6 +15,7 @@ const SH_BONUS   = '🎁 獎金明細';    // 績效獎金每月是什麼內容
 const SH_FIXED   = '🔁 固定支出';    // 車貸／訂閱／水電，每月自動出現
 const SH_CARD    = '💳 卡費對帳';    // 信用卡帳單 vs 記帳，抓漏記
 const SH_ITEM    = '🏷️ 項目分類';    // 類別底下的細項（二層分類）
+const SH_PEND    = '📥 發票待確認';   // 從發票存摺抓回來、等使用者決定要不要入帳的發票
 
 // ── 年度 ───────────────────────────────────────────────────
 // 2026 用原本的表名；其他年度用「表名 + 空格 + 年份」，
@@ -348,6 +349,9 @@ function route(e) {
     if (action === 'editExpense') return json(editExpense(p));
     if (action === 'setPaid')     return json(setPaid(p));
     if (action === 'notify')      return json(notifyAdd(p));
+    if (action === 'invFetch')    return json(invFetch(p));
+    if (action === 'pending')     return json(readPending());
+    if (action === 'pendDecide')  return json(pendDecide(p));
     return json({ error: '未知操作: ' + action });
   } catch (err) {
     return json({ error: err.message });
@@ -2184,3 +2188,220 @@ function parseCSVFull(text) {
   }
   return rows;
 }
+
+
+/* ══════════════════════════════════════════════════════════════
+   發票存摺 → 待確認清單
+   抓回來的發票不會直接入帳，先排隊讓使用者一筆一筆決定。
+   決定過的（已加入／已忽略）不會再問第二次。
+   ══════════════════════════════════════════════════════════════ */
+
+const PEND_HEAD = ['發票號碼', '日期', '時間', '店名', '金額',
+                   '載具', '品項', '建議分類', '狀態', '備註'];
+
+function pendSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(SH_PEND);
+  if (!sh) {
+    sh = ss.insertSheet(SH_PEND);
+    sh.getRange(1, 1, 1, PEND_HEAD.length).setValues([PEND_HEAD])
+      .setFontWeight('bold').setBackground('#EAF3FB');
+    sh.setFrozenRows(1);
+    sh.getRange('A:A').setNumberFormat('@');
+    sh.getRange('B:C').setNumberFormat('@');
+    sh.setColumnWidth(4, 200); sh.setColumnWidth(7, 320); sh.setColumnWidth(10, 220);
+  }
+  return sh;
+}
+
+// 發票存摺的金鑰放在指令碼屬性，不寫在程式碼裡
+function invosKey() {
+  try { return PropertiesService.getScriptProperties().getProperty('invos_key') || ''; }
+  catch (e) { return ''; }
+}
+
+function invosCall(name, args) {
+  const key = invosKey();
+  if (!key) throw new Error('還沒設定發票存摺金鑰');
+  const res = UrlFetchApp.fetch('https://mdata-mcp.invos.com.tw/invoice/mcp', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + key, Accept: 'application/json, text/event-stream' },
+    payload: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+                              params: { name: name, arguments: args } }),
+    muteHttpExceptions: true
+  });
+  const code = res.getResponseCode();
+  let body = res.getContentText();
+  if (code !== 200) throw new Error('發票存摺回應 ' + code + '：' + body.slice(0, 120));
+  // Streamable HTTP 有可能回 SSE，取出 data: 那行
+  if (body.indexOf('data:') === 0 || body.indexOf('\ndata:') > -1) {
+    const m = body.match(/data:\s*(\{[\s\S]*)$/);
+    if (m) body = m[1].trim().split('\n')[0];
+  }
+  const j = JSON.parse(body);
+  if (j.error) throw new Error(j.error.message || '發票存摺錯誤');
+  return JSON.parse(j.result.content[0].text);
+}
+
+// 店家類別 → 我們的分類
+const SELLER_CAT = { restaurant: '🍽️ 飲食', grocery: '🍽️ 飲食',
+                     transport: '🚗 汽車',  home: '🏠 居家開銷' };
+
+function invShopName(inv) {
+  const s = inv.seller || {};
+  return String(s.parent_name || s.name || '').trim();
+}
+
+function invItemsText(inv) {
+  const it = inv.items || [];
+  const names = [];
+  for (let i = 0; i < it.length && i < 12; i++) {
+    const n = String(it[i].name || '').trim();
+    if (n) names.push(n);
+  }
+  return names.join('、') + (it.length > 12 ? ' …等 ' + it.length + ' 項' : '');
+}
+
+function invGuessCat(inv) {
+  const shop = invShopName(inv);
+  const learned = pickShopCat(shop + ' ' + invItemsText(inv), shop);
+  if (learned) return learned;
+  const c = SELLER_CAT[(inv.seller || {}).category];
+  return c || '💬 其他';
+}
+
+function carrierLabel(inv) {
+  const c = inv.carrier || {};
+  return String(c.name || c.barcode || c.type || '').trim();
+}
+
+/* 抓發票：只把沒看過的號碼加進待確認。
+   period 不給就抓現在這一期；給 'all' 就把近幾期都掃一遍。 */
+function invFetch(p) {
+  const sh = pendSheet();
+  const last = sh.getLastRow();
+  const seen = {};
+  if (last >= 2) {
+    const old = sh.getRange(2, 1, last - 1, 1).getValues();
+    for (let i = 0; i < old.length; i++) seen[String(old[i][0]).trim()] = 1;
+  }
+
+  let periods = [];
+  if (p && p.period && p.period !== 'all') {
+    periods = [String(p.period)];
+  } else {
+    const cur = invosCall('get_current_invoice_period', {});
+    periods = [String(cur.period)];
+    if (p && p.period === 'all') {          // 往前多掃兩期
+      const y = parseInt(String(cur.period).slice(0, 3), 10);
+      const m = parseInt(String(cur.period).slice(3), 10);
+      let yy = y, mm = m;
+      for (let k = 0; k < 2; k++) {
+        mm -= 2; if (mm <= 0) { mm += 12; yy -= 1; }
+        periods.push(String(yy) + ('0' + mm).slice(-2));
+      }
+    }
+  }
+
+  const rows = [];
+  let total = 0;
+  for (let pi = 0; pi < periods.length; pi++) {
+    let page = 1;
+    while (true) {
+      const t = invosCall('list_invoices', { period: periods[pi], page: page });
+      const list = t.invoices || [];
+      for (let i = 0; i < list.length; i++) {
+        const inv = list[i];
+        total++;
+        const num = String(inv.invoice_number || '').trim();
+        if (!num || seen[num]) continue;
+        seen[num] = 1;
+        const dt  = String(inv.invoice_datetime || '');
+        const d   = dt.slice(5, 10).replace('-', '/');      // MM/DD
+        const tm  = dt.slice(11, 16);                        // HH:MM
+        const amt = Math.round(parseFloat(inv.price || 0));
+        if (!(amt > 0)) continue;
+        rows.push([num, d, tm, invShopName(inv), amt, carrierLabel(inv),
+                   invItemsText(inv), invGuessCat(inv), '待確認',
+                   dupHint(d, amt, dt.slice(0, 4))]);
+      }
+      const pg = t.paging || {};
+      if (!pg.total_pages || page >= pg.total_pages) break;
+      page++;
+    }
+  }
+  if (rows.length) {
+    sh.getRange(sh.getLastRow() + 1, 1, rows.length, PEND_HEAD.length).setValues(rows);
+    SpreadsheetApp.flush();
+  }
+  return { ok: true, scanned: total, added: rows.length, periods: periods };
+}
+
+/* 這張發票是不是已經被刷卡通知記過了？同一天同金額就提醒一下。 */
+function dupHint(mmdd, amt, year) {
+  try {
+    const sh = sheetFor(SH_EXPENSE);
+    if (!sh) return '';
+    const last = sh.getLastRow();
+    if (last < 3) return '';
+    const v = sh.getRange(3, 1, last - 2, 4).getValues();
+    for (let i = 0; i < v.length; i++) {
+      if (String(v[i][0]).trim() === mmdd && Math.round(parseFloat(v[i][3] || 0)) === amt) {
+        return '⚠️ 記帳裡已經有同一天同金額的「' + (v[i][2] || v[i][1]) + '」，可能重複';
+      }
+    }
+  } catch (e) {}
+  return '';
+}
+
+function readPending() {
+  const sh = pendSheet();
+  const last = sh.getLastRow();
+  const out = [];
+  if (last >= 2) {
+    const v = sh.getRange(2, 1, last - 1, PEND_HEAD.length).getValues();
+    for (let i = 0; i < v.length; i++) {
+      if (String(v[i][8]).trim() !== '待確認') continue;
+      out.push({ row: i + 2, num: String(v[i][0]), date: String(v[i][1]),
+                 time: String(v[i][2]), shop: String(v[i][3]),
+                 amt: Math.round(parseFloat(v[i][4] || 0)), carrier: String(v[i][5]),
+                 items: String(v[i][6]), cat: String(v[i][7]), hint: String(v[i][9]) });
+    }
+  }
+  out.sort(function (a, b) { return (b.date + b.time).localeCompare(a.date + a.time); });
+  return { ok: true, pending: out };
+}
+
+/* 使用者的決定：add = 加入記帳，skip = 忽略 */
+function pendDecide(p) {
+  const sh  = pendSheet();
+  const row = parseInt(p.row, 10);
+  if (!row || row < 2) throw new Error('列號錯誤');
+  const v = sh.getRange(row, 1, 1, PEND_HEAD.length).getValues()[0];
+  if (String(v[8]).trim() !== '待確認') return { ok: true, already: true };
+
+  if (p.act === 'skip') {
+    sh.getRange(row, 9).setValue('已忽略');
+    SpreadsheetApp.flush();
+    return { ok: true, act: 'skip' };
+  }
+
+  const date = String(v[1]).trim();
+  const amt  = Math.round(parseFloat(v[4] || 0));
+  const cat  = String(p.cat || v[7] || '💬 其他').trim();
+  const shop = String(v[3]).trim();
+  const yr   = parseInt(p.year, 10) || YEAR;
+
+  const res = addExpense({
+    date: date, cat: cat, desc: shop || '發票', amt: amt,
+    card: String(p.card || '載具'), item: String(v[2] || ''), year: yr,
+    cid: 'inv' + String(v[0]).replace(/[^A-Za-z0-9]/g, '').slice(0, 20)
+  });
+  sh.getRange(row, 9).setValue('已加入');
+  SpreadsheetApp.flush();
+  return { ok: true, act: 'add', expenses: res.expenses };
+}
+
+// 給每日觸發器用
+function invFetchDaily() { try { invFetch({}); } catch (e) {} }
