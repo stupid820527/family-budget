@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.19-i">
+<meta name="app-version" content="2026.12.19-j">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -1498,6 +1498,28 @@ function smartAlerts(){
     const avg=Math.round(s.days.reduce((a,b)=>a+b,0)/s.days.length);
     if(n.getDate()>=avg)miss.push({d:d,s:s,avg:avg});
   }
+  // 2a. 自動扣款的固定支出：扣款帳戶餘額夠不夠？
+  const cur0=yr*12+cm;
+  for(const f of (D.fixed||[])){
+    if(f.mode==='remind')continue;
+    const a0=f.start?f.start.y*12+f.start.m:0, a1=f.end?f.end.y*12+f.end.m:0;
+    if(!a0)continue;
+    // 這個月要扣，或下個月就要開始扣
+    const soon=(cur0===a0-1)&&n.getDate()>=20;
+    if(!soon&&(cur0<a0||(a1&&cur0>a1)))continue;
+    const ac=matchAcct(f.card);
+    if(!ac)continue;
+    const bal=lastBal(ac);
+    if(bal===null)continue;
+    if(bal>=f.amt){
+      if(!soon)continue;                                 // 錢夠就不吵
+      continue;
+    }
+    out.push({cs:'bad',t:'餘額不夠扣款',
+      m:`${E(ac.name)} 只剩 ${F2(bal)}，${E(f.name)} 要扣 ${F2(f.amt)}`,
+      s:`${soon?`下個月 ${f.day} 號開始扣，`:`${f.day} 號扣款，`}還差 ${F2(f.amt-bal)}，記得先存進去`});
+  }
+
   // 2b. 固定支出裡設成「只提醒」的（水電那種金額每期不同的）
   const cur=yr*12+cm;
   for(const f of (D.fixed||[])){
@@ -1521,6 +1543,25 @@ function smartAlerts(){
     m:`${cEmo(x.s.cat)}「${E(x.d)}」這個月還沒記`,
     s:`前 ${prev.length} 個月每月一筆，都在 ${x.avg} 號左右，約 ${F2(x.s.amt)}`}));
   return out;
+}
+
+/* 付款方式（轉帳 元大）對到資產帳戶（我的元大） */
+function matchAcct(card){
+  const k=String(card||'').replace(/轉帳|信用卡|卡|\s/g,'').trim();
+  if(!k||k==='現金')return null;
+  const as=((D.assets||{}).accounts)||[];
+  for(const a of as){
+    const nm=String(a.name||'').replace(/我的|老公|老婆|帳戶|\s/g,'');
+    if(nm&&(nm.indexOf(k)>=0||k.indexOf(nm)>=0))return a;
+  }
+  return null;
+}
+/* 帳戶最新一筆有記錄的餘額 */
+function lastBal(a){
+  const v=a.values||{};
+  const ms=Object.keys(v).map(x=>parseInt(x,10)).filter(x=>x>=1&&x<=12).sort((x,y)=>y-x);
+  for(const m of ms){const n=parseFloat(v[m]);if(!isNaN(n))return n;}
+  return null;
 }
 
 function rAlert(tot,tb){
