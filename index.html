@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.19-g">
+<meta name="app-version" content="2026.12.19-h">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -457,6 +457,10 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
 .tla{flex:0 0 auto;font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
 .tlmore{text-align:center;padding:12px;font-size:15px;font-weight:700;color:var(--ink2);cursor:pointer}
 
+.fxb{display:inline-block;font-size:12px;font-weight:700;color:#8A6400;background:#FFF3D6;
+  border-radius:6px;padding:2px 7px;margin-left:6px;vertical-align:2px}
+.xmh{flex-basis:100%;font-size:13px;color:var(--mute);line-height:1.5;margin-top:4px}
+
 </style>
 </head>
 <body>
@@ -706,6 +710,7 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
     <div class="fl"><label>項目名稱</label>
       <input type="text" id="xName" placeholder="例：車貸、Netflix、水電"></div>
     <div class="fl"><label>類別</label><div class="cp2" id="xCats"></div></div>
+    <div class="fl"><label>怎麼處理</label><div class="cp2" id="xModes"></div></div>
     <div class="fl"><label>金額</label>
       <input type="number" id="xAmt" placeholder="0" inputmode="decimal"></div>
     <div class="fl"><label>每月幾號扣款</label>
@@ -1150,18 +1155,21 @@ function rCard(){
   const fx=D.fixed||[];
   const fl=document.getElementById('fixList');
   if(!fl)return;
+  const auto=fx.filter(f=>f.mode!=='remind');
   fl.innerHTML=fx.length?fx.map(f=>`<div class="dr">
-    <div class="dr-c"><div class="dr-t">${E(f.name)}</div>
+    <div class="dr-c"><div class="dr-t">${E(f.name)}${
+      f.mode==='remind'?' <span class="fxb">只提醒</span>':''}</div>
       <div class="dr-m">每月 ${f.day} 號 · ${E(f.cat.slice(2).trim())}${
         f.card&&f.card!=='現金'?' · '+E(f.card):''}${
         f.start?' · 從 '+E(f.start.y+'/'+f.start.m):''}${
         f.end?' 到 '+E(f.end.y+'/'+f.end.m):''}</div></div>
-    <span class="dr-a out">−${F2(f.amt)}</span>
+    <span class="dr-a out">${f.mode==='remind'?'約 ':'−'}${F2(f.amt)}</span>
     <button class="dr-x" onclick="delFixed(${f.row})">✕</button></div>`).join('')
     +`<div class="dr" style="background:#F4F9FD">
-       <div class="dr-c"><div class="dr-t">每月合計</div>
-       <div class="dr-m">這些不用手動記帳</div></div>
-       <span class="dr-a out">−${F2(fx.reduce((s,f)=>s+f.amt,0))}</span>
+       <div class="dr-c"><div class="dr-t">每月自動帶入合計</div>
+       <div class="dr-m">這些不用手動記帳${
+         fx.length>auto.length?`；另外 ${fx.length-auto.length} 筆只提醒，要自己記`:''}</div></div>
+       <span class="dr-a out">−${F2(auto.reduce((s,f)=>s+f.amt,0))}</span>
        <span class="dr-x" style="opacity:.3">🔁</span></div>`
     :`<div class="emp">還沒設定固定支出</div>`;
 }
@@ -1174,18 +1182,26 @@ function openFixed(){
   document.getElementById('xStart').value=
     d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
   document.getElementById('xEnd').value='';
-  xSel=null;xCard='現金';rXCats();
+  xSel=null;xCard='現金';xMode='auto';rXCats();
   document.getElementById('ovFixed').classList.add('on');
 }
-let xSel=null,xCard='現金';
+let xSel=null,xCard='現金',xMode='auto';
 function rXCats(){
   document.getElementById('xCats').innerHTML=Object.keys(D.budgets).map(c=>
     `<button class="ch2 ${c===xSel?'sel':''}" onclick="pkX('${encodeURIComponent(c)}')">${
       E(c.slice(2).trim())}</button>`).join('');
   document.getElementById('xCards').innerHTML=(D.cardList||['現金']).map(c=>
     `<button class="ch2 ${c===xCard?'sel':''}" onclick="pkXC('${encodeURIComponent(c)}')">${E(c)}</button>`).join('');
+  const xm=document.getElementById('xModes');
+  if(xm)xm.innerHTML=
+    `<button class="ch2 ${xMode==='auto'?'sel':''}" onclick="pkXM('auto')">自動記帳</button>
+     <button class="ch2 ${xMode==='remind'?'sel':''}" onclick="pkXM('remind')">只提醒我</button>
+     <div class="xmh">${xMode==='auto'
+       ?'每月自動出現一筆，金額固定（車貸、房租這種）'
+       :'不會自動記，到了日子提醒你自己填實際金額（水電這種每期不一樣的）'}</div>`;
 }
 function pkX(c){xSel=decodeURIComponent(c);rXCats();}
+function pkXM(m){xMode=m;rXCats();}
 function pkXC(c){xCard=decodeURIComponent(c);rXCats();}
 
 async function submitFixed(){
@@ -1202,14 +1218,15 @@ async function submitFixed(){
   const b=document.getElementById('xBtn');b.disabled=true;b.textContent='儲存中…';
   try{
     const j=await api({action:'addFixed',name:n,cat:xSel,amt:a,day:dy,
-      card:xCard,start:f(st),end:f(en),year:String(yr)});
+      card:xCard,start:f(st),end:f(en),mode:xMode,year:String(yr)});
     D.fixed=j.fixed||[];D.expenses=j.expenses||D.expenses;
-    saveCache();rAll();cl('ovFixed');tst('已設定，每月會自動帶入');
+    saveCache();rAll();cl('ovFixed');
+    tst(xMode==='remind'?'已設定，到了日子會提醒你':'已設定，每月會自動帶入');
   }catch(e){tst(e.message);}
   b.disabled=false;b.textContent='確認新增';
 }
 async function delFixed(row){
-  if(!confirm('刪除這筆固定支出？每個月就不會再自動帶入了。'))return;
+  if(!confirm('刪除這筆固定支出？'))return;
   try{
     const j=await api({action:'delFixed',row,year:String(yr)});
     D.fixed=j.fixed||[];D.expenses=j.expenses||D.expenses;
@@ -1477,6 +1494,23 @@ function smartAlerts(){
     const avg=Math.round(s.days.reduce((a,b)=>a+b,0)/s.days.length);
     if(n.getDate()>=avg)miss.push({d:d,s:s,avg:avg});
   }
+  // 2b. 固定支出裡設成「只提醒」的（水電那種金額每期不同的）
+  const cur=yr*12+cm;
+  for(const f of (D.fixed||[])){
+    if(f.mode!=='remind')continue;
+    const a0=f.start?f.start.y*12+f.start.m:0, a1=f.end?f.end.y*12+f.end.m:0;
+    if(!a0||cur<a0)continue;
+    if(a1&&cur>a1)continue;
+    if(n.getDate()<f.day)continue;                       // 還沒到日子
+    const key=String(f.name||'').trim();
+    const got=((md[f.cat]||{}).items||[]).some(t=>!t.ro&&
+      (String(t.desc||'').indexOf(key)>=0||!key));
+    if(got)continue;
+    out.push({cs:'warn',t:'該記了',
+      m:`${cEmo(f.cat)} ${E(f.name)} 這個月還沒記`,
+      s:`每月 ${f.day} 號左右，金額每期不一樣，要自己填實際的（上次約 ${F2(f.amt)}）`});
+  }
+
   miss.sort((a,b)=>b.s.amt-a.s.amt);
   miss.slice(0,2).forEach(x=>out.push({cs:'warn',t:'是不是忘了記',
     m:`${cEmo(x.s.cat)}「${E(x.d)}」這個月還沒記`,

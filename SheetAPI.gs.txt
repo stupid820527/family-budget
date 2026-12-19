@@ -659,7 +659,7 @@ function readFixed() {
   if (!sh) return [];
   const last = sh.getLastRow();
   if (last < 4) return [];
-  const rows = sh.getRange(4, 1, last - 3, 8).getValues();
+  const rows = sh.getRange(4, 1, last - 3, 9).getValues();
   const out = [];
   for (let i = 0; i < rows.length; i++) {
     const name = String(rows[i][0] || '').trim();
@@ -671,7 +671,9 @@ function readFixed() {
       day:  Math.min(28, Math.max(1, parseInt(rows[i][3], 10) || 1)),
       card: String(rows[i][4] || '現金').trim(),
       start: ym(rows[i][5]), end: ym(rows[i][6]),
-      item: String(rows[i][7] || '').trim()
+      item: String(rows[i][7] || '').trim(),
+      // 模式：'提醒' = 不自動記帳，只在 App 提醒該記了（水電那種金額每期不同的）
+      mode: (String(rows[i][8] || '').indexOf('提醒') >= 0) ? 'remind' : 'auto'
     });
   }
   return out;
@@ -693,6 +695,7 @@ function mergeFixed(exp) {
     const cur = YEAR * 12 + m;
     for (let i = 0; i < fx.length; i++) {
       const f = fx[i];
+      if (f.mode === 'remind') continue;      // 只提醒，不自動記
       const a0 = absM(f.start), a1 = absM(f.end);
       if (!a0 || cur < a0) continue;
       if (a1 && cur > a1) continue;
@@ -723,17 +726,22 @@ function fixedSheet() {
     .setFontWeight('bold').setFontSize(13).setFontColor('#922B21');
   sh.getRange('A2').setValue('💡 由理財網自動維護 ｜ 設定在這裡的，天天記帳就不要再記一次')
     .setFontSize(10).setFontColor('#7F8C8D');
-  sh.getRange(3, 1, 1, 8).setValues([['項目', '類別', '金額', '每月幾號',
-    '付款方式', '起始年月', '結束年月（可空）', '細項']])
+  sh.getRange(3, 1, 1, 9).setValues([['項目', '類別', '金額', '每月幾號',
+    '付款方式', '起始年月', '結束年月（可空）', '細項', '模式']])
     .setFontWeight('bold').setBackground('#922B21').setFontColor('#FFFFFF');
   sh.setColumnWidth(1, 200); sh.setColumnWidth(2, 130); sh.setColumnWidth(5, 140);
-  sh.setColumnWidth(6, 110); sh.setColumnWidth(7, 140);
+  sh.setColumnWidth(6, 110); sh.setColumnWidth(7, 140); sh.setColumnWidth(9, 120);
   sh.setFrozenRows(3);
   return sh;
 }
 
 function addFixed(p) {
   const sh = fixedSheet();
+  if (!String(sh.getRange(3, 9).getValue() || '').trim()) {   // 舊表補標題
+    sh.getRange(3, 9).setValue('模式').setFontWeight('bold')
+      .setBackground('#922B21').setFontColor('#FFFFFF');
+    sh.setColumnWidth(9, 120);
+  }
   const name = String(p.name || '').trim();
   const cat  = String(p.cat || '').trim();
   const amt  = parseFloat(p.amt);
@@ -742,9 +750,10 @@ function addFixed(p) {
   if (!/^20\d{2}\/\d{1,2}$/.test(start)) throw new Error('起始年月格式錯誤');
 
   const r = Math.max(sh.getLastRow() + 1, 4);
-  sh.getRange(r, 1, 1, 8).setValues([[name, cat, amt,
+  const mode = (String(p.mode || '') === 'remind') ? '提醒' : '自動';
+  sh.getRange(r, 1, 1, 9).setValues([[name, cat, amt,
     parseInt(p.day, 10) || 1, String(p.card || '現金').trim(),
-    start, String(p.end || '').trim(), String(p.item || '').trim()]]);
+    start, String(p.end || '').trim(), String(p.item || '').trim(), mode]]);
   sh.getRange(r, 3).setNumberFormat('#,##0');
   sh.getRange(r, 6, 1, 2).setNumberFormat('@');
   bustCache();
