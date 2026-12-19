@@ -673,7 +673,9 @@ function readFixed() {
       start: ym(rows[i][5]), end: ym(rows[i][6]),
       item: String(rows[i][7] || '').trim(),
       // 模式：'提醒' = 不自動記帳，只在 App 提醒該記了（水電那種金額每期不同的）
-      mode: (String(rows[i][8] || '').indexOf('提醒') >= 0) ? 'remind' : 'auto'
+      mode: (String(rows[i][8] || '').indexOf('提醒') >= 0) ? 'remind' : 'auto',
+      // 每隔幾個月一次：水電是雙月一期
+      every: (String(rows[i][8] || '').indexOf('雙月') >= 0) ? 2 : 1
     });
   }
   return out;
@@ -750,7 +752,8 @@ function addFixed(p) {
   if (!/^20\d{2}\/\d{1,2}$/.test(start)) throw new Error('起始年月格式錯誤');
 
   const r = Math.max(sh.getLastRow() + 1, 4);
-  const mode = (String(p.mode || '') === 'remind') ? '提醒' : '自動';
+  let mode = (String(p.mode || '') === 'remind') ? '提醒' : '自動';
+  if (mode === '提醒' && parseInt(p.every, 10) === 2) mode = '提醒雙月';
   sh.getRange(r, 1, 1, 9).setValues([[name, cat, amt,
     parseInt(p.day, 10) || 1, String(p.card || '現金').trim(),
     start, String(p.end || '').trim(), String(p.item || '').trim(), mode]]);
