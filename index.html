@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.20-a">
+<meta name="app-version" content="2026.12.20-b">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -986,7 +986,10 @@ let booted=false;
 
 async function refreshAll(){
   const upd=await checkUpdate(true);   // 先看有沒有新版程式
-  if(!upd)loadAll(1);                  // 沒有才只重抓資料
+  if(!upd){
+    loadAll(1);                        // 沒有才只重抓資料
+    loadPend(true);                    // 待確認發票也要一起重抓
+  }
 }
 
 async function loadAll(m){
