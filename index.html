@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.20-c">
+<meta name="app-version" content="2026.12.20-d">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -1395,8 +1395,8 @@ function rWallet(){
 
     const detail=items.length?
       `<div class="xr-h"><span>共 ${items.length} 筆</span><span>${
-        (md[c]||{}).ro?'自動帶入 · 請至保險月曆修改':
-          (items.some(x=>x.ro)?'◷ 自動帶入 · 其餘可 ✎ 改 ✕ 刪':'✎ 修改　✕ 刪除')}</span></div>`+
+        (md[c]||{}).ro?'保險費用 · 請至保險月曆修改':
+          (items.some(x=>x.ro)?'◷ 保險費用 · 其餘可 ✎ 改 ✕ 刪':'✎ 修改　✕ 刪除')}</span></div>`+
       items.slice().sort((a,b)=>b.amt-a.amt).map(t=>
         `<div class="xr">
           <span class="xr-d">${t.date}</span>
@@ -1732,7 +1732,7 @@ function runFind(){
   el.innerHTML=hit.slice(0,300).map(t=>`<div class="dr" onclick="gotoHit(${t.mon},${qYear})">
     <span class="dr-i">${cEmo(t.cat)}</span>
     <div class="dr-c"><div class="dr-t">${E(shortDesc(t.desc).s)||E(cNam(t.cat))}</div>
-      <div class="dr-m">${t.mon}月 · ${t.ro?(t.src||t.card||'自動帶入')
+      <div class="dr-m">${t.mon}月 · ${t.ro?(t.src||t.card||'保險費用')
         :t.date+(/^\d{1,2}:\d{2}$/.test(String(t.item||''))?' '+t.item:'')} · ${
         E(cNam(t.cat))}${t.card&&t.card!=='現金'&&!t.ro?' · '+E(t.card):''}</div></div>
     <span class="dr-a out">−${F2(t.amt)}</span></div>`).join('')
@@ -1914,7 +1914,7 @@ function rDetail(){
     <span class="dr-i">${cEmo(t.cat)}</span>
     <div class="dr-c"><div class="dr-t">${E(sd.s)||E(cNam(t.cat))}${
         sd.full?' <span class="pdot">⋯</span>':''}</div>
-      <div class="dr-m">${t.ro?(t.src||t.card||'自動帶入')
+      <div class="dr-m">${t.ro?(t.src||t.card||'保險費用')
         :t.date+(/^\d{1,2}:\d{2}$/.test(String(t.item||''))?' '+t.item:'')} · ${
         E(cNam(t.cat))}${t.card&&t.card!=='現金'&&!t.ro?' · '+E(t.card):''}</div>${
         sd.full?`<div class="dfull" style="display:none">${E(sd.full)}</div>`:''}</div>
@@ -2595,27 +2595,29 @@ function rCharts(){
          <span class="lgv">${F2(Math.round(yrSum/Math.max(nz,1)))}</span></div>
      </div>`;
 
-  // ③ 本月付款方式（現金 / 各張卡分開）
+  // ③ 本月付款方式：只分 現金 / 信用卡 / 轉帳 三類
   document.getElementById('payT').textContent=`${cm} 月付款方式`;
-  const pay={};
-  for(const c in md)for(const t of md[c].items){
-    const k=t.ro?(t.card==='分期攤提'?'分期攤提':t.src||'自動帶入')
-                :(String(t.card||'現金').trim()||'現金');
-    pay[k]=(pay[k]||0)+t.amt;
-  }
-  const pr=Object.keys(pay).map(k=>({n:k,v:pay[k]})).sort((a,b)=>b.v-a.v);
+  const pay={'現金':0,'信用卡':0,'轉帳':0};
+  for(const c in md)for(const t of md[c].items) pay[payKind(t)]+=t.amt;
+  const ORD=['信用卡','現金','轉帳'];
+  const pr=ORD.filter(k=>pay[k]>0).map(k=>({n:k,v:pay[k]}));
   const ps=pr.reduce((s,x)=>s+x.v,0);
-  const cash=pr.filter(x=>x.n==='現金').reduce((s,x)=>s+x.v,0);
-  const crd=pr.filter(x=>x.n!=='現金'&&!/自動帶入|分期攤提|固定支出|保險/.test(x.n))
-              .reduce((s,x)=>s+x.v,0);
   document.getElementById('pays').innerHTML=ps?
-    donut(pr,ps)+`<div class="lg" style="border-top:1px solid var(--line);
-      margin-top:12px;padding-top:12px">
-      <div class="lgr"><span class="lgn">刷卡小計</span><span class="lgv">${F2(crd)}</span>
-        <span class="lgp">${(crd/ps*100).toFixed(1)}%</span></div>
-      <div class="lgr"><span class="lgn">現金小計</span><span class="lgv">${F2(cash)}</span>
-        <span class="lgp">${(cash/ps*100).toFixed(1)}%</span></div></div>`
+    donut(pr,ps)
     :'<div class="emp">本月尚無支出</div>';
+}
+
+/* 一筆支出算哪一種付款方式：只分 現金 / 信用卡 / 轉帳 */
+function payKind(t){
+  if(t.ro){
+    // 保險月曆＝分期刷卡；小孩才藝分期＝轉帳
+    if(t.card==='分期攤提'||/分期攤提/.test(String(t.src||'')))return '轉帳';
+    if(/保險/.test(String(t.src||'')+String(t.card||'')))return '信用卡';
+  }
+  const c=String(t.card||'').trim();
+  if(!c||c==='現金')return '現金';
+  if(/轉帳|匯款|扣款/.test(c))return '轉帳';
+  return '信用卡';          // 各張卡、載具帶入的，都算刷卡
 }
 
 function rYear(){
