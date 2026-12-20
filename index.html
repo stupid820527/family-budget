@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.19-k">
+<meta name="app-version" content="2026.12.20-a">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -498,12 +498,14 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
   <div class="fold" id="foldPlan">
     <button class="fold-h" onclick="document.getElementById('foldPlan').classList.toggle('open')">
       <span class="fold-t">🔒 存款準備與資金配置</span>
-      <span class="fold-s">車貸・保險・年繳稅費怎麼存</span>
+      <span class="fold-s">不用搬錢，算給你看能花多少</span>
       <span class="fold-ar">›</span>
     </button>
     <div class="fold-b">
-      <div class="ct" style="margin:14px 3px 10px">薪水一入帳就分四份</div>
+      <div class="ct" style="margin:14px 3px 10px">這個月真正能花多少</div>
       <div class="dl" id="buks"></div>
+      <div class="ct" style="margin:18px 3px 10px">接下來的大額支出</div>
+      <div class="dl" id="nextBig"></div>
       <div class="ct" style="margin:18px 3px 10px">年繳／大額項目 月存對照</div>
       <div class="dl" id="yrs"></div>
       <div class="ct" style="margin:18px 3px 10px">支出結構（2027 含車貸）</div>
@@ -745,16 +747,16 @@ const TT={wallet:['雅涵家的理財網','GOOGLE SHEETS · 即時同步'],detai
 income:['收入記錄','輸入後自動存回 SHEETS'],asset:['資產追蹤','輸入後自動存回 SHEETS'],
 more:['投資記錄','唯讀 · 請至 EXCEL 修改'],chart:['財務分析','全年趨勢概覽']};
 
-/* ══════════ 2027 換車後財務藍圖（貸款 120 萬 / 5 年）══════════
+/* ══════════ 2027 換車後財務藍圖（貸款 100 萬 / 5 年）══════════
    要改數字只需動這一段，其餘程式會自動跟著算 */
 const PLAN={
   income:106000,                       // 月實收（夫妻薪資 10 萬 + 年終 20 萬攤提 ÷12 ≈ 1.6 萬 → 取 10.6 萬）
-  carLoan:20000,                       // 車貸月付（120 萬 / 60 期）
-  loanStart:'2027/1',                  // 車貸開始扣款的月份；在這之前 20,000 是「練習存款」
+  carLoan:16667,                       // 車貸月付（100 萬 / 60 期）
+  loanStart:'2027/1',                  // 車貸開始扣款的月份；在這之前 16,667 是「練習存款」
   groups:[
     {k:'fix', n:'固定支出', s:'每月金額幾乎不會變，簽約就定了',
      c:'var(--rose)',
-     items:[['🚗 車貸（120萬/5年）',20000],['🛡️ 保險（全家年繳攤月）',13778],
+     items:[['🚗 車貸（100萬/5年）',16667],['🛡️ 保險（全家年繳攤月）',13778],
             ['📱 網路訂閱＋電話',3580],['🏠 水電瓦斯',2000]]},
     {k:'semi',n:'半固定支出', s:'小孩的學費才藝＋汽車稅費，可預測但不是每月都付',
      c:'var(--gold)',
@@ -772,7 +774,7 @@ const PLAN={
   ],
   // 年繳大額：拆成每月該存多少
   annual:[
-    {n:'車貸',            year:240000, mo:20000, due:'每月繳',   m:0},
+    {n:'車貸',            year:200004, mo:16667, due:'每月繳',   m:0},
     {n:'全家保險',        year:165338, mo:13778, due:'分期扣款', m:0},
     {n:'妹妹 幼稚園註冊費', year:36000,  mo:3000,  due:'2・8 月', m:8},
     {n:'汽車牌照稅',      year:28220,  mo:2352,  due:'4 月',    m:4},
@@ -1245,28 +1247,52 @@ function rSave(){
   const left=inc-tot;                 // 月結餘
   const annualNoLoan=res-PLAN.carLoan;
 
-  // ── 四個帳戶
+  // ── 這個月真正能花多少（不用搬錢，錢都放同一個戶頭）
   const prac=inPractice();
-  const buks=[
-    {n:'1',c:prac?'var(--teal)':'var(--rose)',t:prac?'車貸專戶（練習存款）':'車貸專戶',
-     s:prac?'車貸還沒開始扣，先存起來當頭期款':'每月自動扣款，絕對不能動',a:PLAN.carLoan},
-    {n:'2',c:'var(--gold)',t:'年繳準備金',s:'保險・牌照稅・車險・燃料稅',a:annualNoLoan},
-    {n:'3',c:'var(--teal)',t:'生活帳戶',s:'吃・加油・小孩・家用，花完就停',a:live},
-    {n:'4',c:'var(--ink2)',t:'月結餘',
-     s:left>=0?(prac?`練習期實際可存 ${F2(left+PLAN.carLoan)}（含上面的 ${F2(PLAN.carLoan)}）`
-                    :'可再投入投資或加速還款')
-              :'缺口，需從變動支出擠出',a:left}
+  // 已花掉的變動支出（不含車貸、保險那種自動帶入的）
+  let spent=0;
+  const md=D.expenses[cm]||{};
+  for(const c in md)for(const t of md[c].items){if(!t.ro)spent+=t.amt;}
+  const freeAll=inc-res-live;          // 扣掉鎖定的、扣掉固定生活開銷，剩可自由花
+  const canSpend=inc-res;              // 不用搬錢的版本：收入扣掉被預訂的
+  const leftNow=canSpend-spent;
+  const rows=[
+    {n:'',c:'#8398AE',t:'月實收',s:'薪資 10 萬 ＋ 年終 20 萬攤提',a:inc,sign:''},
+    {n:'−',c:'var(--rose)',t:'已經被預訂走',
+     s:`車貸 ${F2(PLAN.carLoan)}、保險 ${F2(13778)}、年繳稅費攤提…（錢不用轉出去，只是不能算進可花的）`,
+     a:res,sign:'−'},
+    {n:'−',c:'var(--gold)',t:'這個月已經花掉',
+     s:`${cm} 月記帳合計（不含自動帶入的保險、分期）`,a:spent,sign:'−'},
+    {n:'＝',c:leftNow>=0?'var(--teal)':'var(--rose)',t:'還能花',
+     s:leftNow>=0?'這個數字變負的才要緊張':'已經超過，接下來的錢會吃到準備金',
+     a:leftNow,sign:leftNow>=0?'':'−'}
   ];
-  document.getElementById('buks').innerHTML=buks.map(b=>
-    `<div class="buk"><span class="buk-n" style="background:${b.c}">${b.n}</span>
+  const pct=canSpend>0?Math.min(100,Math.max(0,spent/canSpend*100)):0;
+  document.getElementById('buks').innerHTML=rows.map(b=>
+    `<div class="buk"><span class="buk-n" style="background:${b.c}">${b.n||'＋'}</span>
       <span class="buk-c"><span class="buk-t">${b.t}</span><span class="buk-s">${b.s}</span></span>
-      <span class="buk-a" style="color:${b.a<0?'var(--rose)':b.c}">${b.a>=0?'':'−'}${F(Math.abs(b.a))}</span>
+      <span class="buk-a" style="color:${b.c}">${b.sign}${F(Math.abs(b.a))}</span>
     </div>`).join('')+
-    `<div class="buk" style="background:#F4F9FD">
-      <span class="buk-n" style="background:#8398AE">＝</span>
-      <span class="buk-c"><span class="buk-t">月實收合計</span>
-        <span class="buk-s">薪資 10 萬 ＋ 年終 20 萬攤提</span></span>
-      <span class="buk-a">${F(inc)}</span></div>`;
+    `<div style="height:10px;background:var(--sky2);border-radius:999px;overflow:hidden;margin:12px 2px 4px">
+       <i style="display:block;height:100%;width:${pct.toFixed(1)}%;
+         background:${pct>=100?'var(--rose)':pct>=80?'var(--amber)':'var(--teal)'}"></i></div>
+     <div style="font-size:13px;color:var(--mute);font-weight:700;text-align:center;margin-bottom:4px">
+       可花 ${F2(canSpend)} 用掉 ${pct.toFixed(0)}%</div>`;
+
+  // ── 接下來的大額支出：什麼時候、多少
+  const nm=new Date().getMonth()+1;
+  const big=PLAN.annual.filter(x=>x.m>0).map(x=>{
+    const away=(x.m-nm+12)%12;
+    return {n:x.n,m:x.m,away:away,amt:x.year/(x.due.split('・').length||1)};
+  }).sort((a,b)=>a.away-b.away).slice(0,3);
+  document.getElementById('nextBig').innerHTML=big.length?big.map(x=>
+    `<div class="buk"><span class="buk-n" style="background:${
+        x.away<=1?'var(--rose)':x.away<=3?'var(--amber)':'#8398AE'}">${x.m}</span>
+      <span class="buk-c"><span class="buk-t">${x.n}</span>
+        <span class="buk-s">${x.away===0?'就是這個月':'還有 '+x.away+' 個月'}　·　
+          每月已經先留 ${F2(PLAN.annual.find(y=>y.n===x.n).mo)}</span></span>
+      <span class="buk-a" style="color:var(--rose)">${F(Math.round(x.amt))}</span></div>`).join('')
+    :`<div class="emp">近期沒有年繳大額</div>`;
 
   // ── 年繳對照
   const n=new Date().getMonth()+1;
@@ -1310,12 +1336,12 @@ function rSave(){
   const varS=GSUM(PG('var'));
   document.getElementById('snote').innerHTML=
     `<b>怎麼用這一頁：</b><br>
-     ① 薪水進來，先把 <b>${F2(res)}</b> 轉去車貸專戶＋準備金，剩下 <b>${F2(live)}</b> 才是能花的。<br>
-     ② 真正能省的只有「變動支出」這 <b>${F2(varS)}</b>，其他都是簽約定死的。<br>
-     ③ 月結餘 <b>${F2(left)}</b> 很薄，變動支出只要超支 1 萬就會吃到老本——
-        所以「預算」那頁的紅字要當真。<br>
-     ④ 投資維持月 55,000 是靠年終與既有本金支撐，不是從這 ${F2(left)} 來的；
-        年終若低於 20 萬，要先補這裡再談加碼。`;
+     ① <b>錢不用搬</b>。全部放同一個戶頭就好，不用開分帳戶、不用每月轉帳。<br>
+     ② 每個月有 <b>${F2(res)}</b> 是被預訂走的（車貸、保險、年繳稅費）——
+        看起來還在戶頭裡，但那不是你的零用錢。<br>
+     ③ 只要盯「<b>還能花</b>」那個數字，變負的才要緊張。<br>
+     ④ 年繳那幾筆到期時直接從同一個戶頭扣，因為前面每個月都已經幫你預扣掉了。<br>
+     ⑤ 真正能省的只有變動支出這 <b>${F2(varS)}</b>，其他都是簽約定死的。`;
 }
 
 function rHero(){
