@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.20-d">
+<meta name="app-version" content="2026.12.21-a">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -1475,6 +1475,42 @@ function useFav(i){
 const SKIP_NAG=/醫|藥|診所|掛號|看病|健檢|牙|飲食|吃|餐|紅包|禮金/;
 function smartAlerts(){
   const out=[],n=new Date();
+
+  // 2a. 自動扣款的固定支出：快到扣款日了，提早提醒存錢
+  // 用「今天」算，不是用正在看的月份（跨年看舊帳本時也要正確提醒）
+  const ty=n.getFullYear(), tm=n.getMonth()+1, td=n.getDate();
+  const cur0=ty*12+tm;
+  const LEAD=7;                                        // 提前幾天開始提醒
+  for(const f of (D.fixed||[])){
+    if(f.mode==='remind')continue;
+    const a0=f.start?f.start.y*12+f.start.m:0, a1=f.end?f.end.y*12+f.end.m:0;
+    if(!a0)continue;
+    // 這個月就要扣，或下個月要開始扣（月底先提醒）
+    const thisM=(cur0>=a0)&&(!a1||cur0<=a1);
+    const firstM=(cur0===a0-1);
+    if(!thisM&&!firstM)continue;
+    // 倒數幾天：這個月的話算到扣款日，下個月才開始的話算到月底再加扣款日
+    const dim=new Date(ty,tm,0).getDate();
+    const days=thisM?(f.day-td):(dim-td+f.day);
+    if(days<0)continue;                                // 這個月已經扣過了
+    if(days>LEAD)continue;                             // 還早，不吵
+    const ac=matchAcct(f.card);
+    const bal=ac?lastBal(ac):null;
+    const when=days===0?'今天':(days===1?'明天':`還有 ${days} 天`);
+    const where=ac?E(ac.name):E(f.card||'扣款帳戶');
+    if(bal!==null&&bal<f.amt){
+      out.push({cs:'bad',t:'餘額不夠扣款',
+        m:`${when}要扣 ${E(f.name)} ${F2(f.amt)}，${where}只剩 ${F2(bal)}`,
+        s:`還差 ${F2(f.amt-bal)}，記得先存進去${firstM?'（下個月開始扣）':''}`});
+    }else{
+      out.push({cs:'warn',t:'快到扣款日',
+        m:`${E(f.name)} ${F2(f.amt)} · ${f.day} 號扣款，${when}`,
+        s:`從 ${where} 扣，記得先把錢存進去${
+          bal!==null?`（上次記錄餘額 ${F2(bal)}）`:''}${firstM?'　·　下個月第一次扣':''}`});
+    }
+  }
+
+  // 以下只在「看的就是本月」時才提醒
   if(cm!==n.getMonth()+1)return out;
   const md=D.expenses[cm]||{};
 
@@ -1525,28 +1561,6 @@ function smartAlerts(){
     const avg=Math.round(s.days.reduce((a,b)=>a+b,0)/s.days.length);
     if(n.getDate()>=avg)miss.push({d:d,s:s,avg:avg});
   }
-  // 2a. 自動扣款的固定支出：扣款帳戶餘額夠不夠？
-  const cur0=yr*12+cm;
-  for(const f of (D.fixed||[])){
-    if(f.mode==='remind')continue;
-    const a0=f.start?f.start.y*12+f.start.m:0, a1=f.end?f.end.y*12+f.end.m:0;
-    if(!a0)continue;
-    // 這個月要扣，或下個月就要開始扣
-    const soon=(cur0===a0-1)&&n.getDate()>=20;
-    if(!soon&&(cur0<a0||(a1&&cur0>a1)))continue;
-    const ac=matchAcct(f.card);
-    if(!ac)continue;
-    const bal=lastBal(ac);
-    if(bal===null)continue;
-    if(bal>=f.amt){
-      if(!soon)continue;                                 // 錢夠就不吵
-      continue;
-    }
-    out.push({cs:'bad',t:'餘額不夠扣款',
-      m:`${E(ac.name)} 只剩 ${F2(bal)}，${E(f.name)} 要扣 ${F2(f.amt)}`,
-      s:`${soon?`下個月 ${f.day} 號開始扣，`:`${f.day} 號扣款，`}還差 ${F2(f.amt-bal)}，記得先存進去`});
-  }
-
   // 2b. 固定支出裡設成「只提醒」的（水電那種金額每期不同的）
   const cur=yr*12+cm;
   for(const f of (D.fixed||[])){
