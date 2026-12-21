@@ -225,6 +225,14 @@ function parseNotify(txt) {
   const ci  = pickCardName(t);
   // 認不出來的店名不要拿去當新類別，否則預算頁會冒出一堆怪東西
   const cat = pickShopCat(shop + ' ' + t, shop) || '💬 其他';
+
+  // 真的是刷卡通知嗎？光有數字不算——廣告、物流推播裡也會有金額。
+  // 要嘛認得出銀行，要嘛有消費相關字眼，兩者皆無就不要直接記帳。
+  const looksCard = !!ci.card ||
+    /信用卡|金融卡|消費|刷卡|授權|交易|簽帳|扣款|支付|付款|銀行|Pay\b/i.test(t);
+  if (!looksCard) {
+    return { weak: true, amt: amt, shop: shop, cat: cat, raw: t };
+  }
   return { amt: amt, shop: shop, cat: cat, card: ci.card || '信用卡', multi: ci.multi };
 }
 
@@ -252,6 +260,12 @@ function notifyAdd(p) {
   const r = parseNotify((p.title ? p.title + ' ' : '') + raw);
   if (r.skip) return { ok: true, skipped: true, msg: r.why };
   if (r.err)  return { ok: false, msg: r.err };
+  // 認不出是哪張卡、也沒有消費字眼 → 不記帳，丟到待確認讓她自己看
+  if (r.weak) {
+    const row = pendFromNotify(r);
+    return { ok: true, pending: true, row: row,
+             msg: '看不出是不是刷卡通知，已放到待確認清單' };
+  }
 
   const n  = new Date();
   const mm = ('0' + (n.getMonth() + 1)).slice(-2);
@@ -2471,4 +2485,34 @@ function pendDecide(p) {
 }
 
 // 給每日觸發器用
+// 認不出是不是刷卡的通知 → 寫進待確認清單，附上原文讓她自己判斷
+function pendFromNotify(r) {
+  try {
+    const sh = pendSheet();
+    const n  = new Date();
+    const mm = ('0' + (n.getMonth() + 1)).slice(-2);
+    const dd = ('0' + n.getDate()).slice(-2);
+    const hh = ('0' + n.getHours()).slice(-2);
+    const mi = ('0' + n.getMinutes()).slice(-2);
+    const id = 'ntf' + mm + dd + hh + mi + '-' + Math.round(r.amt);
+    // 同一則送兩次只留一筆
+    const last = sh.getLastRow();
+    if (last >= 2) {
+      const have = sh.getRange(2, 1, last - 1, 1).getValues();
+      for (let i = 0; i < have.length; i++) {
+        if (String(have[i][0]).trim() === id) return 0;
+      }
+    }
+    const row = last + 1;
+    sh.getRange(row, 1, 1, PEND_HEAD.length).setValues([[
+      id, mm + '/' + dd, hh + ':' + mi,
+      r.shop || '❓ 認不出的通知', r.amt, '',
+      String(r.raw || '').slice(0, 300),
+      r.cat || '💬 其他', '待確認',
+      '⚠️ 手機收到這則通知，但看不出是不是刷卡 — 是消費才按加入'
+    ]]);
+    return row;
+  } catch (e) { return 0; }
+}
+
 function invFetchDaily() { try { invFetch({}); } catch (e) {} }
