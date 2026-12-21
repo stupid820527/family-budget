@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.21-a">
+<meta name="app-version" content="2026.12.21-b">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -1493,21 +1493,24 @@ function smartAlerts(){
     const dim=new Date(ty,tm,0).getDate();
     const days=thisM?(f.day-td):(dim-td+f.day);
     if(days<0)continue;                                // 這個月已經扣過了
-    if(days>LEAD)continue;                             // 還早，不吵
     const ac=matchAcct(f.card);
     const bal=ac?lastBal(ac):null;
+    const bm=ac?lastBalMon(ac):0;
     const when=days===0?'今天':(days===1?'明天':`還有 ${days} 天`);
     const where=ac?E(ac.name):E(f.card||'扣款帳戶');
+    // 錢不夠 → 不管還有幾天都要講，越早知道越好（她月底結算資產）
     if(bal!==null&&bal<f.amt){
       out.push({cs:'bad',t:'餘額不夠扣款',
-        m:`${when}要扣 ${E(f.name)} ${F2(f.amt)}，${where}只剩 ${F2(bal)}`,
-        s:`還差 ${F2(f.amt-bal)}，記得先存進去${firstM?'（下個月開始扣）':''}`});
-    }else{
-      out.push({cs:'warn',t:'快到扣款日',
-        m:`${E(f.name)} ${F2(f.amt)} · ${f.day} 號扣款，${when}`,
-        s:`從 ${where} 扣，記得先把錢存進去${
-          bal!==null?`（上次記錄餘額 ${F2(bal)}）`:''}${firstM?'　·　下個月第一次扣':''}`});
+        m:`${where}只有 ${F2(bal)}，不夠扣 ${E(f.name)} ${F2(f.amt)}`,
+        s:`${bm?`${bm} 月底結算的餘額　·　`:''}${f.day} 號扣款（${when}），還差 ${F2(f.amt-bal)}`});
+      continue;
     }
+    // 錢夠 → 只在快到期時提醒一下
+    if(days>LEAD)continue;
+    out.push({cs:'warn',t:'快到扣款日',
+      m:`${E(f.name)} ${F2(f.amt)} · ${f.day} 號扣款，${when}`,
+      s:`從 ${where} 扣，記得先把錢存進去${
+        bal!==null?`（${bm?bm+' 月底結算 ':''}餘額 ${F2(bal)}）`:''}${firstM?'　·　下個月第一次扣':''}`});
   }
 
   // 以下只在「看的就是本月」時才提醒
@@ -1603,6 +1606,13 @@ function lastBal(a){
   const ms=Object.keys(v).map(x=>parseInt(x,10)).filter(x=>x>=1&&x<=12).sort((x,y)=>y-x);
   for(const m of ms){const n=parseFloat(v[m]);if(!isNaN(n))return n;}
   return null;
+}
+/* 餘額是哪個月底結算的 */
+function lastBalMon(a){
+  const v=a.values||{};
+  const ms=Object.keys(v).map(x=>parseInt(x,10)).filter(x=>x>=1&&x<=12).sort((x,y)=>y-x);
+  for(const m of ms){if(!isNaN(parseFloat(v[m])))return m;}
+  return 0;
 }
 
 function rAlert(tot,tb){
