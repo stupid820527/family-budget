@@ -364,6 +364,7 @@ function route(e) {
     if (action === 'setPaid')     return json(setPaid(p));
     if (action === 'notify')      return json(notifyAdd(p));
     if (action === 'invFetch')    return json(invFetch(p));
+    if (action === 'setPlan')     return json(planSet(p));
     if (action === 'pending')     return json(readPending());
     if (action === 'pendDecide')  return json(pendDecide(p));
     return json({ error: '未知操作: ' + action });
@@ -427,6 +428,7 @@ function readAll(force) {
     fixed:    readFixed(),
     items:    readItems(),
     cardList: readCardList(),
+    plan:     planGet(),
     ts: new Date().toISOString(),
   };
 
@@ -2527,6 +2529,23 @@ function pendFromNotify(r) {
     ]]);
     return row;
   } catch (e) { return 0; }
+}
+
+// ── 理財藍圖（存款準備與資金配置）的數字，存在指令碼屬性裡 ──────
+function planGet() {
+  try {
+    const t = PropertiesService.getScriptProperties().getProperty('plan');
+    return t ? JSON.parse(t) : null;
+  } catch (e) { return null; }
+}
+function planSet(p) {
+  const t = String(p.plan || '');
+  if (!t) throw new Error('沒有收到內容');
+  JSON.parse(t);                                  // 壞掉的 JSON 不要存
+  if (t.length > 40000) throw new Error('內容太大');
+  PropertiesService.getScriptProperties().setProperty('plan', t);
+  bustCacheFast();
+  return { ok: true, plan: JSON.parse(t) };
 }
 
 function invFetchDaily() { try { invFetch({}); } catch (e) {} }

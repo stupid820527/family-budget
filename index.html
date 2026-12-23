@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.23-c">
+<meta name="app-version" content="2026.12.23-d">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -502,6 +502,21 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
 .carq button span{font-size:12px;font-weight:700;color:var(--slate)}
 .carq button:first-child{background:var(--sky);border-color:var(--sky2)}
 
+.pedit{border:1px solid var(--line);background:#fff;color:var(--ink2);border-radius:14px;
+  padding:5px 11px;font-size:13px;font-weight:700;font-family:inherit;cursor:pointer}
+.pgh{font-size:13px;font-weight:800;color:var(--slate);margin:16px 0 6px;letter-spacing:.02em}
+.pgh:first-child{margin-top:0}
+.pr{display:flex;align-items:center;gap:8px;padding:5px 0}
+.pr span{flex:1;font-size:15px;line-height:1.35}
+.pr input{width:104px;flex:0 0 104px;text-align:right;padding:9px 10px;border-radius:9px;
+  border:1px solid var(--line);background:var(--sky);color:var(--ink);font-family:inherit;
+  font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}
+.pr button{flex:0 0 auto;border:0;background:none;color:var(--mute);font-size:17px;cursor:pointer;padding:2px 4px}
+.padd{margin-top:8px;border:1px dashed var(--line);background:none;color:var(--ink2);
+  border-radius:10px;padding:9px;width:100%;font-family:inherit;font-size:14px;font-weight:700;cursor:pointer}
+.psum{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);
+  font-weight:700;padding:7px 0 2px;border-top:1px solid var(--line);margin-top:8px}
+
 </style>
 </head>
 <body>
@@ -543,7 +558,10 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
       <span class="fold-ar">›</span>
     </button>
     <div class="fold-b">
-      <div class="ct" style="margin:14px 3px 10px">這個月真正能花多少</div>
+      <div class="ct" style="margin:14px 3px 10px;display:flex;align-items:center;
+        justify-content:space-between;gap:10px">
+        <span>這個月真正能花多少</span>
+        <button class="pedit" onclick="openPlan()">✎ 改數字</button></div>
       <div class="dl" id="buks"></div>
       <div class="ct" style="margin:18px 3px 10px">接下來的大額支出</div>
       <div class="dl" id="nextBig"></div>
@@ -738,6 +756,20 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
   </div>
 </div>
 
+<!-- 改理財藍圖的數字 -->
+<div class="ov" id="ovPlan" onclick="if(event.target===this)cl('ovPlan')">
+  <div class="sh">
+    <div class="sh-g"></div>
+    <h3>改數字</h3>
+    <div class="hint" style="margin:-6px 0 12px">改完按儲存，預算、能花多少、年繳準備會一起跟著算。</div>
+    <div id="planBody"></div>
+    <div class="br">
+      <button class="btn bc" onclick="cl('ovPlan')">取消</button>
+      <button class="btn bp" id="planBtn" onclick="submitPlan()">儲存</button>
+    </div>
+  </div>
+</div>
+
 <div class="ov" id="ovAdd" onclick="if(event.target===this)cl('ovAdd')">
   <div class="sh">
     <div class="sh-g"></div>
@@ -868,6 +900,37 @@ const PLAN={
     {n:'汽車燃料稅',      year:6180,   mo:515,   due:'7 月',    m:7}
   ]
 };
+/* 伺服器存的數字蓋掉預設值（她自己改過的） */
+function applyPlan(j){
+  const q=j&&j.plan; if(!q)return;
+  if(q.income>0)PLAN.income=q.income;
+  if(q.carLoan>0)PLAN.carLoan=q.carLoan;
+  if(q.loanStart)PLAN.loanStart=q.loanStart;
+  if(Array.isArray(q.groups))for(const g of q.groups){
+    const t=PLAN.groups.find(x=>x.k===g.k); if(!t||!Array.isArray(g.items))continue;
+    for(const [n,v] of g.items){
+      const it=t.items.find(x=>x[0]===n);
+      if(it) it[1]=+v||0; else t.items.push([n,+v||0]);
+    }
+    // 她刪掉的項目
+    t.items=t.items.filter(x=>g.items.some(y=>y[0]===x[0]));
+  }
+  if(Array.isArray(q.annual))for(const a of q.annual){
+    const t=PLAN.annual.find(x=>x.n===a.n);
+    if(t){if(a.year>=0)t.year=+a.year;if(a.mo>=0)t.mo=+a.mo;if(a.m>=0)t.m=+a.m;if(a.due)t.due=a.due;}
+  }
+}
+/* 要存回伺服器的部分 */
+function planDump(){
+  return JSON.stringify({income:PLAN.income,carLoan:PLAN.carLoan,loanStart:PLAN.loanStart,
+    groups:PLAN.groups.map(g=>({k:g.k,items:g.items.map(i=>[i[0],i[1]])})),
+    annual:PLAN.annual.map(a=>({n:a.n,year:a.year,mo:a.mo,m:a.m,due:a.due}))});
+}
+async function savePlan(){
+  try{ await api({action:'setPlan',plan:planDump()}); tst('已儲存'); }
+  catch(e){ tst('存不起來，等一下再試'); }
+}
+
 const PG=(k)=>PLAN.groups.find(g=>g.k===k);
 const GSUM=g=>g.items.reduce((a,b)=>a+b[1],0);
 const PTOT=()=>PLAN.groups.reduce((a,g)=>a+GSUM(g),0);
@@ -1034,6 +1097,8 @@ function applyData(j){
   D.cards=j.cards||{months:{},cards:[]};
   D.items=j.items||{};
   D.cardList=(j.cardList&&j.cardList.length)?j.cardList:['現金'];
+  D.plan=j.plan||D.plan||null;
+  applyPlan(j);
   syncCats();
   if(j.year) yr=j.year;
   D.years=(j.years&&j.years.length)?j.years:[yr];
@@ -1344,6 +1409,72 @@ async function delFixed(row){
 }
 
 /* ══════════ 存款準備（收合在預算頁內）══════════ */
+/* ══════════ 改理財藍圖的數字 ══════════ */
+let PE=null;                       // 編輯中的暫存副本
+function openPlan(){
+  PE=JSON.parse(planDump());
+  rPlanForm();
+  document.getElementById('ovPlan').classList.add('on');
+}
+function rPlanForm(){
+  const G=PLAN.groups;
+  let h=`<div class="pgh">每月收入</div>
+    <div class="pr"><span>月實收（薪資＋年終攤提）</span>
+      <input type="number" inputmode="numeric" value="${PE.income}"
+        onchange="PE.income=+this.value||0;rPlanSum()"></div>`;
+  for(const g of G){
+    const e=PE.groups.find(x=>x.k===g.k); if(!e)continue;
+    h+=`<div class="pgh">${g.n}<span style="font-weight:600;color:var(--mute)"> · ${g.s}</span></div>`;
+    h+=e.items.map((it,i)=>
+      `<div class="pr"><span>${E(it[0])}</span>
+        <input type="number" inputmode="numeric" value="${it[1]}"
+          onchange="PE.groups.find(x=>x.k==='${g.k}').items[${i}][1]=+this.value||0;rPlanSum()">
+        <button title="刪掉" onclick="delPlanItem('${g.k}',${i})">✕</button></div>`).join('');
+    h+=`<button class="padd" onclick="addPlanItem('${g.k}')">＋ 加一項</button>`;
+  }
+  h+=`<div class="pgh">年繳大額 · 每月要先留多少</div>`;
+  h+=PE.annual.map((a,i)=>
+    `<div class="pr"><span>${E(a.n)}<br><span style="font-size:12.5px;color:var(--mute)">
+      全年 ${F(a.year)}　·　${E(a.due||'')}</span></span>
+      <input type="number" inputmode="numeric" value="${a.mo}"
+        onchange="PE.annual[${i}].mo=+this.value||0;rPlanSum()"></div>`).join('');
+  h+=`<div class="psum"><span>每月被預訂走</span><b id="pSumRes"></b></div>
+      <div class="psum" style="border:0"><span>這個月可花</span><b id="pSumCan"></b></div>`;
+  document.getElementById('planBody').innerHTML=h;
+  rPlanSum();
+}
+function rPlanSum(){
+  const res=PE.annual.reduce((a,x)=>a+(+x.mo||0),0);
+  document.getElementById('pSumRes').textContent='−'+F(res);
+  document.getElementById('pSumCan').textContent=F(PE.income-res);
+}
+function delPlanItem(k,i){
+  const g=PE.groups.find(x=>x.k===k); if(!g)return;
+  g.items.splice(i,1); rPlanForm();
+}
+function addPlanItem(k){
+  const n=prompt('項目名稱（可以加 emoji，例如 📱 中華電信）');
+  if(!n)return;
+  const v=parseFloat(prompt('每月金額','0'))||0;
+  PE.groups.find(x=>x.k===k).items.push([n.trim(),v]);
+  rPlanForm();
+}
+async function submitPlan(){
+  const b=document.getElementById('planBtn');b.disabled=true;b.textContent='儲存中…';
+  PLAN.income=PE.income;
+  for(const g of PE.groups){
+    const t=PLAN.groups.find(x=>x.k===g.k);
+    if(t)t.items=g.items.map(i=>[i[0],+i[1]||0]);
+  }
+  for(const a of PE.annual){
+    const t=PLAN.annual.find(x=>x.n===a.n);
+    if(t)t.mo=+a.mo||0;
+  }
+  rAll();cl('ovPlan');
+  b.disabled=false;b.textContent='儲存';
+  await savePlan();
+}
+
 function rSave(){
   const res=RESERVE(), tot=PTOT(), inc=PLAN.income;
   const live=tot-res;                 // 生活帳戶（可自由花的）
