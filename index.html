@@ -1019,8 +1019,22 @@ function applyData(j){
   rYsel();
 }
 
+/* 一次性的購車款：養車頁要算，但不該算進每月家庭開銷和預算 */
+const OFFCAT='🚘 購車';
+function splitOff(ex){
+  const out=[];
+  for(const m in ex){
+    const g=ex[m][OFFCAT];
+    if(!g)continue;
+    for(const t of g.items) out.push(Object.assign({mon:parseInt(m,10)},t));
+    delete ex[m][OFFCAT];
+  }
+  return out;
+}
+
 /* ── 記帳裡有、但⚙️設定沒設預算的類別，自動補進來（預算 0）── */
 function syncCats(){
+  D.offb=splitOff(D.expenses||{});      // 購車款先抽走，後面的計算就都不會算到
   D.autoCat={};
   for(const m in D.expenses)
     for(const c in D.expenses[m]){
@@ -1756,7 +1770,7 @@ const YBOOK={};            // 年份 -> expenses
 let qYear=0;
 
 function openFind(){
-  qYear=yr; YBOOK[yr]=D.expenses;
+  qYear=yr; YBOOK[yr]=D.expenses; OFFB[yr]=D.offb||[];
   document.getElementById('ovFind').classList.add('on');
   rScope(); runFind();
   setTimeout(()=>{const i=document.getElementById('qTxt');i.focus();i.select();},250);
@@ -1775,6 +1789,7 @@ async function pickYear(y){
     try{
       const j=await api({action:'read',year:String(y)});
       YBOOK[y]=(j&&j.expenses)||{};
+      OFFB[y]=splitOff(YBOOK[y]);
     }catch(e){
       document.getElementById('qRes').innerHTML='<div class="emp">抓不到 '+y+' 年的資料</div>';
       return;
@@ -2717,6 +2732,7 @@ const CARCAT=[['購車','#A3142B'],['貸款月付','#E2475F'],['油錢','#D97706
   ['配件','#65A30D'],['罰單','#52525B'],['其他','#A1A1AA']];
 const CARCOL=Object.fromEntries(CARCAT);
 const CARLOAN={total:1000000,monthly:16667,n:60,y0:2027,m0:1};
+const OFFB={};                       // 各年度的購車款（已從預算計算裡抽掉）
 /* 牌照稅 4 月、燃料費 7 月、保險續保（投保日 12/16，次年續保） */
 const CARDUE=[
   {n:'使用牌照稅',k:'稅金',amt:28220,mon:4,  from:2027},
@@ -2742,10 +2758,18 @@ function carKind(t){
 /* 把所有年度的 🚗 汽車 收集起來 */
 function carRows(){
   const out=[];
-  const books={}; books[yr]=D;
+  const books={}; books[yr]=D.expenses;
   for(const y in YBOOK) books[y]=YBOOK[y];
+  const offs={}; offs[yr]=D.offb||[];
+  for(const y in OFFB) offs[y]=OFFB[y];
+  // 一次性購車款
+  for(const y in offs) for(const t of (offs[y]||[])){
+    const dd=String(t.date||'');
+    out.push({y:+y,date:y+'-'+dd.replace('/','-'),mon:t.mon||parseInt(dd.slice(0,2),10),
+      amt:t.amt,desc:t.desc||'',card:t.card||'',km:0,L:0,kind:'購車',row:t.row,off:true});
+  }
   for(const y in books){
-    const ex=(books[y]||{}).expenses||{};
+    const ex=books[y]||{};
     for(const m in ex){
       const g=ex[m]['🚗 汽車']; if(!g)continue;
       for(const t of g.items){
@@ -2845,10 +2869,12 @@ function rCar(){
       <span class="dr-a out">−${F(CARDUE.reduce((s,d)=>s+d.amt,0))}</span></div>`;
 
   // ── 花在哪裡
-  document.getElementById('carScope').textContent=R.length?'全部年度':'';
-  const by=CARCAT.map(([c])=>[c,sum(R.filter(x=>x.kind===c))]).filter(x=>x[1]>0)
+  // 購車款是一次性的，會佔掉 90% 以上，放進來其他類別就看不見了
+  const RK=R.filter(x=>x.kind!=='購車');
+  document.getElementById('carScope').textContent=buy>0?'不含購車款':'';
+  const by=CARCAT.map(([c])=>[c,sum(RK.filter(x=>x.kind===c))]).filter(x=>x[1]>0)
     .sort((a,b)=>b[1]-a[1]);
-  const tt=tot||1;
+  const tt=sum(RK)||1;
   document.getElementById('carCats').innerHTML=by.length
     ? `<div class="cstrip">${by.map(([c,v])=>
         `<i style="width:${v/tt*100}%;background:${CARCOL[c]}"></i>`).join('')}</div>`
