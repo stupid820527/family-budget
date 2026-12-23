@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.23-b">
+<meta name="app-version" content="2026.12.23-c">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -495,6 +495,13 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
 .cal span{font-size:11.5px;color:var(--mute)}
 .cal.soon{background:var(--rose);color:#fff}.cal.soon span{color:#FFE4E9}
 
+.carq{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:16px}
+.carq button{min-height:62px;border:1px solid var(--line);background:#fff;color:var(--ink);
+  border-radius:13px;cursor:pointer;font-size:19px;font-family:inherit;padding:6px 2px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}
+.carq button span{font-size:12px;font-weight:700;color:var(--slate)}
+.carq button:first-child{background:var(--sky);border-color:var(--sky2)}
+
 </style>
 </head>
 <body>
@@ -677,6 +684,13 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
     </div>
   </div>
 
+  <div class="carq">
+    <button onclick="addCar('油錢')">⛽<span>加油</span></button>
+    <button onclick="addCar('保養維修')">🔧<span>保養維修</span></button>
+    <button onclick="addCar('停車過路費')">🅿️<span>停車過路</span></button>
+    <button onclick="addCar('')">＋<span>其他開銷</span></button>
+  </div>
+
   <div class="ct" style="margin:18px 3px 10px">油耗</div>
   <div class="card2" id="carFuel"></div>
 
@@ -737,6 +751,13 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
     <div class="fl" style="display:flex;gap:10px">
       <div style="flex:1.4"><label>日期</label><input type="date" id="fDate"></div>
       <div style="flex:1"><label>時間</label><input type="time" id="fTime"></div>
+    </div>
+    <div class="fl" id="flKm" style="display:none">
+      <label>加油才要填 · 油耗自動算</label>
+      <div style="display:flex;gap:10px">
+        <div style="flex:1"><input type="number" id="fKm" placeholder="目前總里程 km" inputmode="numeric"></div>
+        <div style="flex:1"><input type="number" id="fL" placeholder="加了幾公升" inputmode="decimal" step="0.01"></div>
+      </div>
     </div>
     <div class="fl" id="flTp">
       <label>這筆錢涵蓋幾個月？</label>
@@ -2283,6 +2304,7 @@ function openAdd(pc){
   document.getElementById('fDate').value=`${n.getFullYear()}-${P(n.getMonth()+1)}-${P(n.getDate())}`;
   document.getElementById('fTime').value=`${P(n.getHours())}:${P(n.getMinutes())}`;
   editRow=0;terms=1;rTp();pick2=null;pickCard='現金';rItems2();rCards2();rFav();
+  document.getElementById('fKm').value='';document.getElementById('fL').value='';upKm();
   document.querySelector('#ovAdd h3').textContent='記一筆支出';
   document.getElementById('fBtn').textContent='確認記錄';
   document.getElementById('flTp').style.display='';
@@ -2291,7 +2313,12 @@ function openAdd(pc){
 }
 function pk(e){sel=decodeURIComponent(e.dataset.c);
   document.querySelectorAll('.cb').forEach(b=>b.classList.toggle('sel',b===e));
-  pick2=null;}
+  pick2=null;upKm();}
+/* 類別是汽車才顯示里程／公升 */
+function upKm(){
+  const el=document.getElementById('flKm');
+  if(el)el.style.display=(sel==='🚗 汽車')?'':'none';
+}
 
 /* 第二層分類已移除，保留空函式讓其他呼叫不出錯 */
 function rItems2(){}
@@ -2413,7 +2440,12 @@ async function submitExp(){
       }
       const q={action:'addExpense',date:`${mo}/${dy}`,cat:sel,desc:d,amt:a,
                card:pickCard,item:tm,year:y};
+      const kmv=parseFloat(document.getElementById('fKm').value);
+      const lv =parseFloat(document.getElementById('fL').value);
+      if(kmv>0)q.km=kmv;
+      if(lv>0) q.L=lv;
       const tmp={date:`${mo}/${dy}`,desc:d,amt:a,card:pickCard,item:tm,
+                 km:kmv>0?kmv:0,L:lv>0?lv:0,
                  row:0,pend:true,_k:'p'+Date.now()+Math.random()};
       if(!D.expenses[m])D.expenses[m]={};
       if(!D.expenses[m][sel])D.expenses[m][sel]={total:0,items:[]};
@@ -2802,6 +2834,15 @@ function carL(t){
   const L=parseFloat(m[1]), ppl=parseFloat(m[2]);
   if(!(L>0)||!(ppl>=15&&ppl<=60))return 0;   // 油價合理範圍，不然不是加油
   return L;
+}
+
+/* 從養車頁記一筆，類別直接鎖 🚗 汽車 */
+function addCar(kind){
+  openAdd('🚗 汽車');
+  if(kind==='油錢'){document.getElementById('fDesc').value='加油';}
+  else if(kind){document.getElementById('fDesc').value=kind;}
+  upKm();
+  if(kind==='油錢')setTimeout(()=>document.getElementById('fKm').focus(),250);
 }
 
 function rCar(){
