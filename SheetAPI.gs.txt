@@ -513,8 +513,8 @@ function readExpenses() {
   const last = sh.getLastRow();
   if (last < 3) return {};
 
-  // 多讀 F 欄（年月）過濾年度，G 欄是項目（二層分類）
-  const rows = sh.getRange(3, 1, last - 2, 7).getValues();
+  // F 欄年月、G 欄時間、H 欄里程、I 欄公升（加油才有）
+  const rows = sh.getRange(3, 1, last - 2, 9).getValues();
   const out = {};
   for (let i = 0; i < rows.length; i++) {
     const d = String(rows[i][0]).trim();
@@ -531,8 +531,12 @@ function readExpenses() {
     if (!out[mk]) out[mk] = {};
     if (!out[mk][cat]) out[mk][cat] = { total: 0, items: [] };
     out[mk][cat].total += amt;
-    out[mk][cat].items.push({ date: d, desc: desc, amt: amt, card: card,
-                              item: item, row: i + 3 });
+    const km = parseFloat(rows[i][7]), lt = parseFloat(rows[i][8]);
+    const rec = { date: d, desc: desc, amt: amt, card: card,
+                  item: item, row: i + 3 };
+    if (km > 0) rec.km = km;                      // 加油時的總里程
+    if (lt > 0) rec.L  = lt;                      // 加了幾公升
+    out[mk][cat].items.push(rec);
   }
   for (const m in out)
     for (const c in out[m])
@@ -1351,7 +1355,9 @@ function addExpense(p) {
   // （舊版每記一筆都把整張讀出來、清空、重排、再寫回去，
   //   704 筆就是快 5000 格的讀寫，所以越記越慢）
   const ymStr = yr + '/' + date.slice(0, 2);
-  const newRow = [date, cat, desc, amt, card, ymStr, item];
+  const km = parseFloat(p.km), lt = parseFloat(p.L);
+  const newRow = [date, cat, desc, amt, card, ymStr, item,
+                  km > 0 ? km : '', lt > 0 ? lt : ''];
   const key = sortKey(date, ymStr);
 
   const last = sh.getLastRow();
@@ -1369,11 +1375,15 @@ function addExpense(p) {
 
   sh.getRange(pos, 1).setNumberFormat('@');
   sh.getRange(pos, 6).setNumberFormat('@');
-  sh.getRange(pos, 1, 1, 7).setValues([newRow]);
+  sh.getRange(pos, 1, 1, 9).setValues([newRow]);
   // G 欄本來是沒在用的「項目」，改拿來存時間（HH:MM）
   if (String(sh.getRange(2, 7).getValue()).trim() !== '時間') {
     sh.getRange(2, 7).setValue('時間').setFontWeight('bold');
     sh.getRange(3, 7, Math.max(1, sh.getMaxRows() - 2), 1).setNumberFormat('@');
+  }
+  // H／I 欄：加油用的里程和公升
+  if (String(sh.getRange(2, 8).getValue()).trim() !== '里程') {
+    sh.getRange(2, 8, 1, 2).setValues([['里程', '公升']]).setFontWeight('bold');
   }
   SpreadsheetApp.flush();
   bustCacheFast();
@@ -1396,8 +1406,12 @@ function editExpense(p) {
   const desc = String(p.desc || '');
   // 使用者親手改的分類最準，把「這家店屬於哪一類」學起來，下次自動歸對
   if (desc) learnShopCat(desc, cat);
-  sh.getRange(row, 1, 1, 7).setValues([[date, cat, desc, amt,
-    String(p.card || '現金'), y + '/' + date.slice(0, 2), String(p.item || '')]]);
+  // 里程／公升：沒帶就保留原值，不要被清掉
+  const okm = (p.km === undefined) ? sh.getRange(row, 8).getValue() : (parseFloat(p.km) > 0 ? parseFloat(p.km) : '');
+  const olt = (p.L  === undefined) ? sh.getRange(row, 9).getValue() : (parseFloat(p.L)  > 0 ? parseFloat(p.L)  : '');
+  sh.getRange(row, 1, 1, 9).setValues([[date, cat, desc, amt,
+    String(p.card || '現金'), y + '/' + date.slice(0, 2), String(p.item || ''),
+    okm, olt]]);
   sh.getRange(row, 1).setNumberFormat('@');
   sh.getRange(row, 6).setNumberFormat('@');
   SpreadsheetApp.flush();

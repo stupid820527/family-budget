@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.21-b">
+<meta name="app-version" content="2026.12.23-a">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -461,6 +461,40 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
   border-radius:6px;padding:2px 7px;margin-left:6px;vertical-align:2px}
 .xmh{flex-basis:100%;font-size:13px;color:var(--mute);line-height:1.5;margin-top:4px}
 
+/* ── 養車頁 ───────────────────────────────────── */
+.carhero{background:#18181B;color:#fff;border-radius:18px;padding:20px 18px;position:relative;overflow:hidden}
+.carhero::after{content:'';position:absolute;right:-60px;top:-60px;width:210px;height:210px;
+  border-radius:50%;border:18px solid rgba(226,71,95,.22)}
+.carh1{font-size:13px;color:#C9C9CF;font-weight:600;letter-spacing:.03em;position:relative;z-index:1}
+.carbig{font-size:38px;font-weight:800;line-height:1.1;margin:6px 0 2px;
+  font-variant-numeric:tabular-nums;position:relative;z-index:1}
+.carbig span{font-size:44px}
+.carsub{font-size:13px;color:#A1A1AA;position:relative;z-index:1}
+.carkpi{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:15px;position:relative;z-index:1}
+.carkpi div{background:rgba(255,255,255,.08);border-radius:11px;padding:9px 10px}
+.carkpi span{display:block;font-size:12px;color:#C9C9CF}
+.carkpi b{font-size:18px;font-variant-numeric:tabular-nums}
+.carloan{margin-top:13px;position:relative;z-index:1}
+.carlr{display:flex;justify-content:space-between;font-size:12.5px;color:#C9C9CF;margin-bottom:6px}
+.carbar{height:9px;border-radius:6px;background:rgba(255,255,255,.14);overflow:hidden}
+.carbar i{display:block;height:100%;background:#E2475F;border-radius:6px}
+.fe4{display:grid;grid-template-columns:1.25fr repeat(3,1fr);gap:10px;align-items:end}
+.fe4 span{display:block;font-size:12.5px;color:var(--mute);font-weight:600}
+.fe4 b{font-size:17px;font-variant-numeric:tabular-nums}
+.fe4 .lead b{font-size:34px;font-weight:800;color:var(--rose);line-height:1}
+.fe4 .lead b i{font-size:14px;font-weight:600;color:var(--mute);font-style:normal;margin-left:3px}
+.fe4 p{grid-column:1/-1;margin:6px 0 0;font-size:12.5px;color:var(--mute);line-height:1.5}
+@media(max-width:430px){.fe4{grid-template-columns:repeat(3,1fr)}.fe4 .lead{grid-column:1/-1}}
+.cstrip{display:flex;height:13px;border-radius:7px;overflow:hidden;margin-bottom:12px;background:var(--sky2)}
+.crow{display:grid;grid-template-columns:12px 1fr auto auto;gap:9px;align-items:center;padding:5px 0;font-size:15px}
+.cdot{width:12px;height:12px;border-radius:3px}
+.crow b{font-variant-numeric:tabular-nums;font-weight:700}
+.crow em{font-style:normal;color:var(--mute);font-size:12.5px;width:3.2em;text-align:right}
+.cal{flex:0 0 46px;text-align:center;background:var(--sky);border-radius:9px;padding:5px 0;line-height:1.15}
+.cal b{display:block;font-size:18px;font-weight:800}
+.cal span{font-size:11.5px;color:var(--mute)}
+.cal.soon{background:var(--rose);color:#fff}.cal.soon span{color:#FFE4E9}
+
 </style>
 </head>
 <body>
@@ -627,6 +661,36 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
   <div id="tips" style="margin-top:18px"></div>
 </div></div>
 
+<div class="pg" id="pg-car"><div class="wrap">
+  <div class="carhero">
+    <div class="carh1">Mazda CX-60 3.3T · CFU-3933</div>
+    <div class="carbig">NT$ <span id="carTot">—</span></div>
+    <div class="carsub" id="carSub">載入中…</div>
+    <div class="carkpi">
+      <div><span>今年</span><b id="carY">—</b></div>
+      <div><span>本月</span><b id="carM">—</b></div>
+      <div><span>貸款還剩</span><b id="carL">—</b></div>
+    </div>
+    <div class="carloan">
+      <div class="carlr"><span id="carLT">貸款 100 萬 · 60 期</span><span id="carLP"></span></div>
+      <div class="carbar"><i id="carBar" style="width:0"></i></div>
+    </div>
+  </div>
+
+  <div class="ct" style="margin:18px 3px 10px">油耗</div>
+  <div class="card2" id="carFuel"></div>
+
+  <div class="ct" style="margin:18px 3px 10px">下一筆固定支出</div>
+  <div class="dl" id="carDue"></div>
+
+  <div class="ct" style="margin:18px 3px 10px"><span>花在哪裡</span>
+    <em style="font-weight:600" id="carScope"></em></div>
+  <div class="card2" id="carCats"></div>
+
+  <div class="ct" style="margin:18px 3px 10px">養車明細</div>
+  <div class="dl" id="carList"></div>
+</div></div>
+
 <button class="fab" id="fab" onclick="openAdd()">＋</button>
 
 <div class="tabs">
@@ -635,6 +699,7 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
   <button class="tb" data-p="income" onclick="go('income')"><span class="ti">◉</span>收入</button>
   <button class="tb" data-p="asset"  onclick="go('asset')"><span class="ti">▤</span>資產</button>
   <button class="tb" data-p="more"   onclick="go('more')"><span class="ti">◇</span>投資</button>
+  <button class="tb" data-p="car"    onclick="go('car')"><span class="ti">⛝</span>養車</button>
   <button class="tb" data-p="chart"  onclick="go('chart')"><span class="ti">◫</span>分析</button>
 </div>
 
@@ -743,7 +808,8 @@ const CL={'🍽️ 飲食':'#D4763C','🏠 居家開銷':'var(--teal)','🚗 汽
 const MN=['1月','2月','3月','4月','5月','6月','7月','8月','9月','10月','11月','12月'];
 const TT={wallet:['雅涵家的理財網','GOOGLE SHEETS · 即時同步'],detail:['支出明細','✎ 修改　✕ 刪除'],
 income:['收入記錄','輸入後自動存回 SHEETS'],asset:['資產追蹤','輸入後自動存回 SHEETS'],
-more:['投資記錄','唯讀 · 請至 EXCEL 修改'],chart:['財務分析','全年趨勢概覽']};
+more:['投資記錄','唯讀 · 請至 EXCEL 修改'],chart:['財務分析','全年趨勢概覽'],
+car:['CX-60 養車帳本','這台車的每一筆開銷']};
 
 /* ══════════ 2027 換車後財務藍圖（貸款 100 萬 / 5 年）══════════
    要改數字只需動這一段，其餘程式會自動跟著算 */
@@ -1051,10 +1117,11 @@ function go(p){
   document.getElementById('pgT').textContent=TT[p][0];
   document.getElementById('pgS').textContent=TT[p][1];
   document.getElementById('fab').style.display=(p==='wallet'||p==='detail')?'flex':'none';
-  document.getElementById('mbar').style.display=(p==='chart')?'none':'flex';
-  document.getElementById('hero').style.display=(p==='chart')?'none':'block';
+  document.getElementById('mbar').style.display=(p==='chart'||p==='car')?'none':'flex';
+  document.getElementById('hero').style.display=(p==='chart'||p==='car')?'none':'block';
   rHero();
   if(p==='chart')draw();
+  if(p==='car')rCar();
   window.scrollTo(0,0);
 }
 
@@ -1116,7 +1183,7 @@ function goMonth(m,dir){
 function rAll(){
   mbar();rHero();rFlow();rWallet();rSave();
   // 其他分頁延後渲染，讓首屏更快
-  requestAnimationFrame(()=>{rDetail();rIncome();rAsset();rMore();rCard();
+  requestAnimationFrame(()=>{rDetail();rIncome();rAsset();rMore();rCard();rCar();
     if(pg==='chart')draw();});
 }
 
@@ -2642,6 +2709,163 @@ function payKind(t){
   if(!c||c==='現金')return '現金';
   if(/轉帳|匯款|扣款/.test(c))return '轉帳';
   return '信用卡';          // 各張卡、載具帶入的，都算刷卡
+}
+
+/* ══════════ 養車帳本 ══════════ */
+const CARCAT=[['購車','#A3142B'],['貸款月付','#E2475F'],['油錢','#D97706'],['稅金','#7C3AED'],
+  ['保險','#2563EB'],['保養維修','#059669'],['停車過路費','#0891B2'],['洗車美容','#DB2777'],
+  ['配件','#65A30D'],['罰單','#52525B'],['其他','#A1A1AA']];
+const CARCOL=Object.fromEntries(CARCAT);
+const CARLOAN={total:1000000,monthly:16667,n:60,y0:2027,m0:1};
+/* 牌照稅 4 月、燃料費 7 月、保險續保（投保日 12/16，次年續保） */
+const CARDUE=[
+  {n:'使用牌照稅',k:'稅金',amt:28220,mon:4,  from:2027},
+  {n:'汽車燃料使用費',k:'稅金',amt:8640, mon:7,  from:2027},
+  {n:'保險續保',  k:'保險',amt:25864,mon:12,day:16,from:2027,approx:true}
+];
+
+/* 一筆支出屬於養車的哪一類 */
+function carKind(t){
+  const d=String(t.desc||'')+' '+String(t.item||'');
+  if(/訂金|頭期|車款|領牌|對保|利息|購車/.test(d))return '購車';
+  if(/車貸|貸款月付|貸款第/.test(d))return '貸款月付';
+  if(/加油|汽油|柴油|中油|台塑|油錢|無鉛/.test(d))return '油錢';
+  if(/牌照稅|燃料|稅/.test(d))return '稅金';
+  if(/保險|強制險|車體險|第三人|續保/.test(d))return '保險';
+  if(/保養|維修|輪胎|電瓶|機油|板金|零件|更換/.test(d))return '保養維修';
+  if(/停車|過路|ETC|Etag|eTag/i.test(d))return '停車過路費';
+  if(/洗車|美容|鍍膜|打蠟/.test(d))return '洗車美容';
+  if(/記錄器|行車|踏墊|隔熱紙|配件|腳踏墊|車膜/.test(d))return '配件';
+  if(/罰單|違規|紅單/.test(d))return '罰單';
+  return '其他';
+}
+/* 把所有年度的 🚗 汽車 收集起來 */
+function carRows(){
+  const out=[];
+  const books={}; books[yr]=D;
+  for(const y in YBOOK) books[y]=YBOOK[y];
+  for(const y in books){
+    const ex=(books[y]||{}).expenses||{};
+    for(const m in ex){
+      const g=ex[m]['🚗 汽車']; if(!g)continue;
+      for(const t of g.items){
+        if(t.ro)continue;
+        const dd=String(t.date||'');
+        out.push({y:+y,date:y+'-'+dd.replace('/','-'),mon:parseInt(dd.slice(0,2),10),
+          amt:t.amt,desc:t.desc||'',card:t.card||'',km:t.km||0,L:t.L||0,
+          kind:carKind(t),row:t.row});
+      }
+    }
+  }
+  return out.sort((a,b)=>b.date.localeCompare(a.date));
+}
+/* 舊紀錄的公升數寫在品名裡：「九五無鉛汽油 4.48*32.7=146」 */
+function carL(t){
+  if(t.L>0)return t.L;
+  if(t.kind!=='油錢')return 0;          // 停車費品名也可能寫成 1*40=40，不要當成公升
+  const m=String(t.desc).match(/([\d.]+)\s*\*\s*([\d.]+)\s*=/);
+  if(!m)return 0;
+  const L=parseFloat(m[1]), ppl=parseFloat(m[2]);
+  if(!(L>0)||!(ppl>=15&&ppl<=60))return 0;   // 油價合理範圍，不然不是加油
+  return L;
+}
+
+function rCar(){
+  const R=carRows(), F2x=F2;
+  const sum=a=>a.reduce((s,x)=>s+x.amt,0);
+  const n=new Date(), ty=n.getFullYear(), tm=n.getMonth()+1;
+  const tot=sum(R), buy=sum(R.filter(x=>x.kind==='購車'));
+  document.getElementById('carTot').textContent=F(tot);
+  document.getElementById('carSub').textContent=R.length
+    ? `購車當下 ${F2x(buy)}　·　之後養車 ${F2x(tot-buy)}　·　共 ${R.length} 筆`
+    : '還沒有任何汽車開銷';
+  document.getElementById('carY').textContent=F(sum(R.filter(x=>x.y===ty)));
+  document.getElementById('carM').textContent=F(sum(R.filter(x=>x.y===ty&&x.mon===tm)));
+
+  // 貸款進度：用「已經過了幾期」算，不靠逐筆記帳
+  const L=CARLOAN;
+  const paidN=Math.max(0,Math.min(L.n,(ty-L.y0)*12+(tm-L.m0)+(n.getDate()>=21?1:0)));
+  const left=Math.max(0,L.total-L.monthly*paidN);
+  document.getElementById('carL').textContent=F(left);
+  document.getElementById('carLT').textContent=
+    paidN>0?`貸款 100 萬 · 已繳 ${paidN} / ${L.n} 期`:'貸款 100 萬 · 2027/1 開始扣';
+  document.getElementById('carLP').textContent=
+    paidN>=L.n?'已繳清':`還剩 ${L.n-paidN} 期`;
+  document.getElementById('carBar').style.width=(L.total?paidN/L.n*100:0).toFixed(1)+'%';
+
+  // ── 油耗
+  const fu=R.filter(x=>x.kind==='油錢');
+  const withL=fu.filter(x=>carL(x)>0);
+  const fills=fu.filter(x=>x.km>0&&carL(x)>0).sort((a,b)=>a.km-b.km);
+  const ppl=withL.length?(sum(withL)/withL.reduce((s,x)=>s+carL(x),0)):0;
+  let avg='—',last='—',cpk='—',note='';
+  if(fills.length>1){
+    let D0=0,LL=0,C=0;
+    for(let i=1;i<fills.length;i++){D0+=fills[i].km-fills[i-1].km;LL+=carL(fills[i]);C+=fills[i].amt;}
+    const a=fills[fills.length-1],b=fills[fills.length-2];
+    avg=D0>0&&LL>0?(D0/LL).toFixed(1):'—';
+    last=((a.km-b.km)/carL(a)).toFixed(1)+' km/L';
+    cpk=D0>0?(C/D0).toFixed(2)+' 元':'—';
+    note=`根據 ${fills.length} 次加油、共 ${F(D0)} 公里計算。每次加滿才準。`;
+  }else{
+    note=fills.length
+      ? '再加一次油（加滿、填里程和公升）就能算出油耗。'
+      : '加油時填「里程」和「公升」，第二次加油起就會自動算油耗。';
+  }
+  document.getElementById('carFuel').innerHTML=
+    `<div class="fe4">
+      <div class="lead"><span>平均油耗</span><b>${avg}<i>km/L</i></b></div>
+      <div><span>最近一次</span><b>${last}</b></div>
+      <div><span>每公里油錢</span><b>${cpk}</b></div>
+      <div><span>平均油價/L</span><b>${ppl?ppl.toFixed(1)+' 元':'—'}</b></div>
+      <p>${note}${fu.length?`　加油 ${fu.length} 次，共 ${F2x(sum(fu))}。`:''}</p>
+    </div>`;
+
+  // ── 下一筆固定支出
+  const due=CARDUE.map(d=>{
+    let y=ty; const day=d.day||1;
+    if(tm>d.mon||(tm===d.mon&&n.getDate()>day))y=ty+1;
+    if(y<d.from)y=d.from;
+    const when=new Date(y,d.mon-1,day);
+    const days=Math.ceil((when-new Date(ty,tm-1,n.getDate()))/86400000);
+    return {d:d,y:y,days:days};
+  }).sort((a,b)=>a.days-b.days);
+  document.getElementById('carDue').innerHTML=due.map(x=>{
+    const soon=x.days<=30;
+    return `<div class="dr">
+      <div class="cal ${soon?'soon':''}"><b>${x.d.mon}</b><span>月</span></div>
+      <div class="dr-c" style="margin-left:10px">
+        <div class="dr-t">${E(x.d.n)}${x.d.approx?' <span style="font-size:12px;color:var(--mute);font-weight:600">約</span>':''}</div>
+        <div class="dr-m">${x.y} 年${x.d.day?' '+x.d.day+' 日':''}　·　${
+          x.days<=0?'就是這幾天':'還有 '+x.days+' 天'}</div></div>
+      <span class="dr-a out">−${F(x.d.amt)}</span></div>`;}).join('')
+    +`<div class="dr" style="background:#F4F9FD"><div class="dr-c">
+        <div class="dr-t">一年固定要花</div>
+        <div class="dr-m">牌照稅＋燃料費＋保險，不含油錢保養</div></div>
+      <span class="dr-a out">−${F(CARDUE.reduce((s,d)=>s+d.amt,0))}</span></div>`;
+
+  // ── 花在哪裡
+  document.getElementById('carScope').textContent=R.length?'全部年度':'';
+  const by=CARCAT.map(([c])=>[c,sum(R.filter(x=>x.kind===c))]).filter(x=>x[1]>0)
+    .sort((a,b)=>b[1]-a[1]);
+  const tt=tot||1;
+  document.getElementById('carCats').innerHTML=by.length
+    ? `<div class="cstrip">${by.map(([c,v])=>
+        `<i style="width:${v/tt*100}%;background:${CARCOL[c]}"></i>`).join('')}</div>`
+      +by.map(([c,v])=>`<div class="crow"><i class="cdot" style="background:${CARCOL[c]}"></i>
+        <span>${c}</span><b>${F2x(v)}</b><em>${Math.round(v/tt*100)}%</em></div>`).join('')
+    : '<div class="emp">還沒有汽車開銷</div>';
+
+  // ── 明細
+  document.getElementById('carList').innerHTML=R.length?R.map(t=>
+    `<div class="dr"><div class="dr-c">
+      <div class="dr-t">${E(shortDesc(t.desc).s)||t.kind}</div>
+      <div class="dr-m">${t.date.slice(5).replace('-','/')}　·　${t.kind}${
+        t.card&&t.card!=='現金'?'　·　'+E(t.card):''}${
+        t.km>0?'　·　里程 '+F(t.km)+' km':''}${
+        carL(t)>0?'　·　'+carL(t)+' L':''}</div></div>
+    <span class="dr-a out">−${F(t.amt)}</span></div>`).join('')
+    :'<div class="emp">還沒有紀錄</div>';
 }
 
 function rYear(){
