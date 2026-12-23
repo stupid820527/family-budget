@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.23-a">
+<meta name="app-version" content="2026.12.23-b">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -2732,6 +2732,10 @@ const CARCAT=[['購車','#A3142B'],['貸款月付','#E2475F'],['油錢','#D97706
   ['配件','#65A30D'],['罰單','#52525B'],['其他','#A1A1AA']];
 const CARCOL=Object.fromEntries(CARCAT);
 const CARLOAN={total:1000000,monthly:16667,n:60,y0:2027,m0:1};
+/* 這頁只算新車 CX-60。舊 CX-5 的油錢停車洗車不算進來。
+   交車日之後的開銷全算；交車前只算買車相關的（訂金、車款、對保、保險、配件）*/
+const CARSTART='2026-12-24';      // 交車日
+const CARORDER='2026-11-01';      // 訂車日（買車相關最早從這天起算）
 const OFFB={};                       // 各年度的購車款（已從預算計算裡抽掉）
 /* 牌照稅 4 月、燃料費 7 月、保險續保（投保日 12/16，次年續保） */
 const CARDUE=[
@@ -2775,9 +2779,15 @@ function carRows(){
       for(const t of g.items){
         if(t.ro)continue;
         const dd=String(t.date||'');
-        out.push({y:+y,date:y+'-'+dd.replace('/','-'),mon:parseInt(dd.slice(0,2),10),
+        const kd=carKind(t), dt=y+'-'+dd.replace('/','-');
+        // 交車前只收買車相關的，其餘是舊車的開銷
+        if(dt<CARSTART){
+          if(kd!=='購車'&&kd!=='保險'&&kd!=='配件')continue;
+          if(dt<CARORDER)continue;
+        }
+        out.push({y:+y,date:dt,mon:parseInt(dd.slice(0,2),10),
           amt:t.amt,desc:t.desc||'',card:t.card||'',km:t.km||0,L:t.L||0,
-          kind:carKind(t),row:t.row});
+          kind:kd,row:t.row});
       }
     }
   }
@@ -2801,7 +2811,8 @@ function rCar(){
   const tot=sum(R), buy=sum(R.filter(x=>x.kind==='購車'));
   document.getElementById('carTot').textContent=F(tot);
   document.getElementById('carSub').textContent=R.length
-    ? `購車當下 ${F2x(buy)}　·　之後養車 ${F2x(tot-buy)}　·　共 ${R.length} 筆`
+    ? `購車 ${F2x(buy)}　·　養車 ${F2x(tot-buy)}　·　共 ${R.length} 筆（${
+        CARSTART.slice(5).replace('-','/')} 交車起算）`
     : '還沒有任何汽車開銷';
   document.getElementById('carY').textContent=F(sum(R.filter(x=>x.y===ty)));
   document.getElementById('carM').textContent=F(sum(R.filter(x=>x.y===ty&&x.mon===tm)));
