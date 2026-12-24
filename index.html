@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.23-i">
+<meta name="app-version" content="2026.12.24-a">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -517,6 +517,8 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
 .psum{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);
   font-weight:700;padding:7px 0 2px;border-top:1px solid var(--line);margin-top:8px}
 
+#amtH{font-style:normal;font-weight:600;font-size:12.5px;color:var(--mute);margin-left:8px}
+
 </style>
 </head>
 <body>
@@ -776,7 +778,9 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
     <div class="fl" id="flFav" style="display:none"><label>常用 · 點一下帶入</label>
       <div class="cfil" id="favs" style="padding-bottom:0"></div></div>
     <div class="fl"><label>類別</label><div class="cp" id="cp"></div></div>
-    <div class="fl"><label>金額</label><input type="number" id="fAmt" placeholder="0" inputmode="decimal" oninput="upTp()"></div>
+    <div class="fl"><label>金額<em id="amtH">買多樣可以直接打 120+80+45</em></label>
+      <input type="text" id="fAmt" placeholder="0" inputmode="text"
+        autocomplete="off" oninput="upAmt()"></div>
     <div class="fl"><label>付款方式</label><div class="cp2" id="cards2"></div></div>
     <div class="fl"><label>說明</label><input type="text" id="fDesc" placeholder="選填"></div>
     <div class="fl" style="display:flex;gap:10px">
@@ -1697,7 +1701,7 @@ function rFav(){
 function useFav(i){
   const x=(window._fav||[])[i]; if(!x)return;
   sel=x.cat;
-  document.getElementById('fAmt').value=x.amt;
+  document.getElementById('fAmt').value=x.amt;upAmt();
   document.getElementById('fDesc').value=x.desc;
   pickCard=x.card||'現金';
   [...document.querySelectorAll('#cp .cb')].forEach(e=>
@@ -2432,7 +2436,7 @@ function openAdd(pc){
   document.getElementById('cp').innerHTML=Object.keys(D.budgets).map(c=>
     `<div class="cb ${c===sel?'sel':''}" data-c="${encodeURIComponent(c)}" onclick="pk(this)">
       <span class="cbi">${c.slice(0,2)}</span><span class="cbn">${c.slice(2).trim()}</span></div>`).join('');
-  document.getElementById('fAmt').value='';
+  document.getElementById('fAmt').value='';upAmt();
   document.getElementById('fDesc').value='';
   const n=new Date();
   document.getElementById('fDate').value=`${n.getFullYear()}-${P(n.getMonth()+1)}-${P(n.getDate())}`;
@@ -2468,7 +2472,7 @@ function openEdit(row){
   if(!f){tst('找不到這筆');return;}
   document.getElementById('flFav').style.display='none';   // 修改時不顯示「常用」
   editRow=row;sel=fc;pick2=f.item||null;pickCard=f.card||'現金';terms=1;
-  document.getElementById('fAmt').value=f.amt;
+  document.getElementById('fAmt').value=f.amt;upAmt();
   document.getElementById('fDesc').value=f.desc||'';
   const mm=f.date.split('/')[0],dd=f.date.split('/')[1];
   document.getElementById('fDate').value=`${yr}-${mm}-${dd}`;
@@ -2509,8 +2513,41 @@ function rTp(){
   upTp();
 }
 function pkTp(t){terms=t;rTp();}
+/* 金額欄可以直接打算式：120+80+45、3*35、(100+50)/2 */
+function calcAmt(t){
+  const x=String(t||'')
+    .replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0))   // 全形數字
+    .replace(/[．]/g,'.')
+    .replace(/[＋]/g,'+').replace(/[－—–]/g,'-')
+    .replace(/[×✕✖]/g,'*').replace(/[÷]/g,'/').replace(/[（]/g,'(').replace(/[）]/g,')')
+    .replace(/[,\s]/g,'');
+  if(!x)return {v:0,expr:false,bad:false};
+  if(/^\d+(\.\d+)?$/.test(x))return {v:parseFloat(x),expr:false,bad:false};
+  if(!/^[\d.+\-*/()]+$/.test(x))return {v:0,expr:true,bad:true};
+  if(/[+\-*/.]$/.test(x))return {v:NaN,expr:true,bad:false};   // 還在打
+  try{
+    const v=Function('"use strict";return ('+x+')')();
+    if(typeof v!=='number'||!isFinite(v))return {v:0,expr:true,bad:true};
+    return {v:Math.round(v*100)/100,expr:true,bad:false};
+  }catch(e){ return {v:NaN,expr:true,bad:false}; }
+}
+function amtVal(){ const r=calcAmt(document.getElementById('fAmt').value);
+  return (isNaN(r.v)||r.bad)?0:r.v; }
+function upAmt(){
+  const el=document.getElementById('fAmt'), h=document.getElementById('amtH');
+  const r=calcAmt(el.value);
+  if(h){
+    if(r.bad)       h.textContent='算式看不懂';
+    else if(r.expr&&!isNaN(r.v)) h.textContent='＝ '+F2(r.v);
+    else if(r.expr) h.textContent='繼續打…';
+    else            h.textContent='買多樣可以直接打 120+80+45';
+    h.style.color=r.bad?'var(--rose)':(r.expr&&!isNaN(r.v)?'var(--teal)':'');
+    h.style.fontWeight=(r.expr&&!isNaN(r.v))?'800':'';
+  }
+  upTp();
+}
 function upTp(){
-  const a=parseFloat(document.getElementById('fAmt').value)||0;
+  const a=amtVal();
   const h=document.getElementById('tpHint');
   if(terms===1){h.innerHTML='一次付清，就記在這個月';return;}
   const per=a?Math.round(a/terms):0;
@@ -2520,7 +2557,7 @@ function upTp(){
 }
 
 async function submitExp(){
-  const a=parseFloat(document.getElementById('fAmt').value);
+  const a=amtVal();
   const d=document.getElementById('fDesc').value.trim();
   const dt=document.getElementById('fDate').value;
   const tm=document.getElementById('fTime').value||'';
