@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.25-b">
+<meta name="app-version" content="2026.12.25-c">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -517,7 +517,7 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
 .psum{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);
   font-weight:700;padding:7px 0 2px;border-top:1px solid var(--line);margin-top:8px}
 
-#amtH{font-style:normal;font-weight:600;font-size:12.5px;color:var(--mute);margin-left:8px}
+#amtH,#ceH{font-style:normal;font-weight:600;font-size:12.5px;color:var(--mute);margin-left:8px}
 
 </style>
 </head>
@@ -758,6 +758,28 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
 </div>
 
 <!-- 改理財藍圖的數字 -->
+<!-- 改養車的一筆 -->
+<div class="ov" id="ovCarE" onclick="if(event.target===this)cl('ovCarE')">
+  <div class="sh">
+    <div class="sh-g"></div>
+    <h3 id="ceT">改這筆</h3>
+    <div class="fl"><label>日期</label><input type="date" id="ceDate"></div>
+    <div class="fl"><label>品名</label><input type="text" id="ceDesc" placeholder="選填"></div>
+    <div class="fl"><label>金額<em id="ceH"></em></label>
+      <input type="text" id="ceAmt" inputmode="text" autocomplete="off" oninput="upCeAmt()"></div>
+    <div class="fl" id="ceKmW"><label>加油才要填</label>
+      <div style="display:flex;gap:10px">
+        <div style="flex:1"><input type="number" id="ceKm" placeholder="總里程 km" inputmode="numeric"></div>
+        <div style="flex:1"><input type="number" id="ceL" placeholder="公升" inputmode="decimal" step="0.01"></div>
+      </div></div>
+    <div class="br">
+      <button class="btn bc" onclick="delCarRow()" style="color:var(--rose)">刪除</button>
+      <button class="btn bc" onclick="cl('ovCarE')">取消</button>
+      <button class="btn bp" id="ceBtn" onclick="saveCarEdit()">儲存</button>
+    </div>
+  </div>
+</div>
+
 <div class="ov" id="ovPlan" onclick="if(event.target===this)cl('ovPlan')">
   <div class="sh">
     <div class="sh-g"></div>
@@ -3033,6 +3055,59 @@ function addCar(kind){
   if(kind==='油錢')setTimeout(()=>document.getElementById('fKm').focus(),250);
 }
 
+/* ── 改養車的一筆（不管在哪個月、哪個類別都能改）── */
+let CE=null;
+function upCeAmt(){
+  const r=calcAmt(document.getElementById('ceAmt').value), h=document.getElementById('ceH');
+  h.textContent=r.bad?'算式看不懂':(r.expr&&!isNaN(r.v)?'＝ '+F2(r.v):(r.expr?'繼續打…':''));
+  h.style.color=r.bad?'var(--rose)':'var(--teal)';
+}
+function openCarEdit(row){
+  const t=carRows().find(x=>x.row===row);
+  if(!t){tst('找不到這筆');return;}
+  CE=t;
+  document.getElementById('ceT').textContent=t.off?'改這筆（購車款）':'改這筆';
+  document.getElementById('ceDate').value=t.date;
+  document.getElementById('ceDesc').value=t.desc||'';
+  document.getElementById('ceAmt').value=t.amt;
+  document.getElementById('ceKm').value=t.km||'';
+  document.getElementById('ceL').value=t.L||'';
+  document.getElementById('ceKmW').style.display=(t.kind==='油錢')?'':'none';
+  upCeAmt();
+  document.getElementById('ovCarE').classList.add('on');
+}
+async function saveCarEdit(){
+  if(!CE)return;
+  const r=calcAmt(document.getElementById('ceAmt').value);
+  if(r.bad||isNaN(r.v)||r.v<=0){tst('金額不對');return;}
+  const dt=document.getElementById('ceDate').value;
+  if(!dt){tst('請選日期');return;}
+  const[y,mo,dy]=dt.split('-');
+  const b=document.getElementById('ceBtn');b.disabled=true;b.textContent='儲存中…';
+  const q={action:'editExpense',row:CE.row,date:`${mo}/${dy}`,
+    cat:CE.off?'🚘 購車':'🚗 汽車',
+    desc:document.getElementById('ceDesc').value.trim(),
+    amt:r.v,card:CE.card||'現金',year:y};
+  const km=parseFloat(document.getElementById('ceKm').value);
+  const L =parseFloat(document.getElementById('ceL').value);
+  if(CE.kind==='油錢'){ q.km=km>0?km:''; q.L=L>0?L:''; }
+  try{
+    await api(q);
+    cl('ovCarE');tst('改好了');
+    await loadAll(1);
+  }catch(e){ tst('存不起來，等一下再試'); }
+  b.disabled=false;b.textContent='儲存';
+}
+async function delCarRow(){
+  if(!CE)return;
+  if(!confirm(`刪掉「${CE.desc||CE.kind}」${F2(CE.amt)}？`))return;
+  try{
+    await api({action:'delExpense',row:CE.row,year:String(CE.y)});
+    cl('ovCarE');tst('已刪除');
+    await loadAll(1);
+  }catch(e){ tst('刪不掉，等一下再試'); }
+}
+
 function rCar(){
   const R=carRows(), F2x=F2;
   const sum=a=>a.reduce((s,x)=>s+x.amt,0);
@@ -3120,13 +3195,14 @@ function rCar(){
 
   // ── 明細
   document.getElementById('carList').innerHTML=R.length?R.map(t=>
-    `<div class="dr"><div class="dr-c">
+    `<div class="dr" ${t.row?`onclick="openCarEdit(${t.row})" style="cursor:pointer"`:''}>
+      <div class="dr-c">
       <div class="dr-t">${E(shortDesc(t.desc).s)||t.kind}</div>
       <div class="dr-m">${t.date.slice(5).replace('-','/')}　·　${t.kind}${
         t.card&&t.card!=='現金'?'　·　'+E(t.card):''}${
         t.km>0?'　·　里程 '+Math.round(t.km).toLocaleString('zh-TW')+' km':''}${
         carL(t)>0?'　·　'+(Math.round(carL(t)*100)/100)+' L':''}</div></div>
-    <span class="dr-a out">−${F(t.amt)}</span></div>`).join('')
+    <span class="dr-a out">−${F(t.amt)}${t.row?' ›':''}</span></div>`).join('')
     :'<div class="emp">還沒有紀錄</div>';
 }
 
