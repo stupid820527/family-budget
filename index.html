@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.24-a">
+<meta name="app-version" content="2026.12.25-a">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -2947,6 +2947,8 @@ const CARDUE=[
   {n:'保險續保',  k:'保險',amt:25864,mon:12,day:16,from:2027,approx:true}
 ];
 
+/* 不是 CX-60 的，養車頁一律不算（摩托車、大眾運輸） */
+const NOTCX=/摩托|機車|野狼|勁戰|重機|公車|火車|高鐵|捷運|計程車|Uber/i;
 /* 一筆支出屬於養車的哪一類 */
 function carKind(t){
   const d=String(t.desc||'')+' '+String(t.item||'');
@@ -2982,6 +2984,7 @@ function carRows(){
       for(const t of g.items){
         if(t.ro)continue;
         const dd=String(t.date||'');
+        if(NOTCX.test(String(t.desc||'')+' '+String(t.item||'')))continue;
         const kd=carKind(t), dt=y+'-'+dd.replace('/','-');
         // 交車前只收買車相關的，其餘是舊車的開銷
         if(dt<CARSTART){
@@ -3107,8 +3110,8 @@ function rCar(){
       <div class="dr-t">${E(shortDesc(t.desc).s)||t.kind}</div>
       <div class="dr-m">${t.date.slice(5).replace('-','/')}　·　${t.kind}${
         t.card&&t.card!=='現金'?'　·　'+E(t.card):''}${
-        t.km>0?'　·　里程 '+F(t.km)+' km':''}${
-        carL(t)>0?'　·　'+carL(t)+' L':''}</div></div>
+        t.km>0?'　·　里程 '+Math.round(t.km).toLocaleString('zh-TW')+' km':''}${
+        carL(t)>0?'　·　'+(Math.round(carL(t)*100)/100)+' L':''}</div></div>
     <span class="dr-a out">−${F(t.amt)}</span></div>`).join('')
     :'<div class="emp">還沒有紀錄</div>';
 }
