@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.25-a">
+<meta name="app-version" content="2026.12.25-b">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -787,6 +787,8 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
       <div style="flex:1.4"><label>日期</label><input type="date" id="fDate"></div>
       <div style="flex:1"><label>時間</label><input type="time" id="fTime"></div>
     </div>
+    <div class="fl" id="flVeh" style="display:none"><label>哪一台</label>
+      <div class="cp2" id="vehs"></div></div>
     <div class="fl" id="flKm" style="display:none">
       <label>加油才要填 · 油耗自動算</label>
       <div style="display:flex;gap:10px">
@@ -1702,6 +1704,7 @@ function useFav(i){
   const x=(window._fav||[])[i]; if(!x)return;
   sel=x.cat;
   document.getElementById('fAmt').value=x.amt;upAmt();
+  veh=NOTCX.test(String(x.desc||''))?'moto':'car';
   document.getElementById('fDesc').value=x.desc;
   pickCard=x.card||'現金';
   [...document.querySelectorAll('#cp .cb')].forEach(e=>
@@ -2442,7 +2445,8 @@ function openAdd(pc){
   document.getElementById('fDate').value=`${n.getFullYear()}-${P(n.getMonth()+1)}-${P(n.getDate())}`;
   document.getElementById('fTime').value=`${P(n.getHours())}:${P(n.getMinutes())}`;
   editRow=0;terms=1;rTp();pick2=null;pickCard='現金';rItems2();rCards2();rFav();
-  document.getElementById('fKm').value='';document.getElementById('fL').value='';upKm();
+  document.getElementById('fKm').value='';document.getElementById('fL').value='';
+  veh='car';upKm();
   document.querySelector('#ovAdd h3').textContent='記一筆支出';
   document.getElementById('fBtn').textContent='確認記錄';
   document.getElementById('flTp').style.display='';
@@ -2452,10 +2456,18 @@ function openAdd(pc){
 function pk(e){sel=decodeURIComponent(e.dataset.c);
   document.querySelectorAll('.cb').forEach(b=>b.classList.toggle('sel',b===e));
   pick2=null;upKm();}
-/* 類別是汽車才顯示里程／公升 */
+let veh='car';                       // car=CX-60, moto=機車
+function pkVeh(v){veh=v;upKm();}
+/* 類別是汽車才顯示「哪一台」和里程／公升 */
 function upKm(){
-  const el=document.getElementById('flKm');
-  if(el)el.style.display=(sel==='🚗 汽車')?'':'none';
+  const isCar=(sel==='🚗 汽車');
+  const fv=document.getElementById('flVeh'), fk=document.getElementById('flKm');
+  if(fv)fv.style.display=isCar?'':'none';
+  if(fk)fk.style.display=(isCar&&veh==='car')?'':'none';
+  const vs=document.getElementById('vehs');
+  if(vs&&isCar)vs.innerHTML=
+    `<button class="ch2 ${veh==='car'?'sel':''}" onclick="pkVeh('car')">🚗 CX-60</button>
+     <button class="ch2 ${veh==='moto'?'sel':''}" onclick="pkVeh('moto')">🏍️ 機車</button>`;
 }
 
 /* 第二層分類已移除，保留空函式讓其他呼叫不出錯 */
@@ -2609,13 +2621,15 @@ async function submitExp(){
       if(dupN&&!confirm(`${mo}/${dy} 已經有 ${dupN} 筆一樣的「${d||cNam(sel)}」${F(a)}。\n確定要再記一筆嗎？`)){
         b.disabled=false;b.textContent='確認記錄';return;
       }
-      const q={action:'addExpense',date:`${mo}/${dy}`,cat:sel,desc:d,amt:a,
+      const dv=(sel==='🚗 汽車'&&veh==='moto'&&!/^🏍️/.test(d))
+        ? ('🏍️ 機車 '+(d||'')).trim() : d;
+      const q={action:'addExpense',date:`${mo}/${dy}`,cat:sel,desc:dv,amt:a,
                card:pickCard,item:tm,year:y};
       const kmv=parseFloat(document.getElementById('fKm').value);
       const lv =parseFloat(document.getElementById('fL').value);
       if(kmv>0)q.km=kmv;
       if(lv>0) q.L=lv;
-      const tmp={date:`${mo}/${dy}`,desc:d,amt:a,card:pickCard,item:tm,
+      const tmp={date:`${mo}/${dy}`,desc:dv,amt:a,card:pickCard,item:tm,
                  km:kmv>0?kmv:0,L:lv>0?lv:0,
                  row:0,pend:true,_k:'p'+Date.now()+Math.random()};
       if(!D.expenses[m])D.expenses[m]={};
@@ -2948,7 +2962,7 @@ const CARDUE=[
 ];
 
 /* 不是 CX-60 的，養車頁一律不算（摩托車、大眾運輸） */
-const NOTCX=/摩托|機車|野狼|勁戰|重機|公車|火車|高鐵|捷運|計程車|Uber/i;
+const NOTCX=/🏍️|摩托|機車|野狼|勁戰|重機|公車|火車|高鐵|捷運|計程車|Uber/i;
 /* 一筆支出屬於養車的哪一類 */
 function carKind(t){
   const d=String(t.desc||'')+' '+String(t.item||'');
