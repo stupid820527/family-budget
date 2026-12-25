@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.25-c">
+<meta name="app-version" content="2026.12.25-d">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -800,6 +800,8 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
     <div class="fl" id="flFav" style="display:none"><label>常用 · 點一下帶入</label>
       <div class="cfil" id="favs" style="padding-bottom:0"></div></div>
     <div class="fl"><label>類別</label><div class="cp" id="cp"></div></div>
+    <div class="fl" id="flVeh" style="display:none"><label>哪一台</label>
+      <div class="cp2" id="vehs"></div></div>
     <div class="fl"><label>金額<em id="amtH">買多樣可以直接打 120+80+45</em></label>
       <input type="text" id="fAmt" placeholder="0" inputmode="text"
         autocomplete="off" oninput="upAmt()"></div>
@@ -809,8 +811,6 @@ body{font-family:'Noto Sans TC',-apple-system,system-ui,sans-serif;background:va
       <div style="flex:1.4"><label>日期</label><input type="date" id="fDate"></div>
       <div style="flex:1"><label>時間</label><input type="time" id="fTime"></div>
     </div>
-    <div class="fl" id="flVeh" style="display:none"><label>哪一台</label>
-      <div class="cp2" id="vehs"></div></div>
     <div class="fl" id="flKm" style="display:none">
       <label>加油才要填 · 油耗自動算</label>
       <div style="display:flex;gap:10px">
@@ -2095,6 +2095,15 @@ function rPend(){
             border-radius:12px;padding:11px 12px;font-family:inherit">${
             catOpts(x.cat)}</select>
         </div>
+        <div id="pv${x.row}" style="display:${/🚗/.test(x.cat)?'flex':'none'};
+          align-items:center;gap:9px;margin-top:9px">
+          <span style="font-size:14px;color:var(--mute);font-weight:700;flex:0 0 32px">車輛</span>
+          <div style="flex:1;display:flex;gap:7px">
+            <button class="ch2 ${x.veh!=='moto'?'sel':''}" style="flex:1"
+              onclick="pendVeh(${x.row},'car')">🚗 CX-60</button>
+            <button class="ch2 ${x.veh==='moto'?'sel':''}" style="flex:1"
+              onclick="pendVeh(${x.row},'moto')">🏍️ 機車</button></div>
+        </div>
         <div style="display:flex;align-items:center;gap:9px;margin-top:9px">
           <span style="font-size:14px;color:var(--mute);font-weight:700;flex:0 0 32px">付款</span>
           <select onchange="pendPay(${x.row},this.value)" style="flex:1;font-size:16px;
@@ -2125,11 +2134,20 @@ function catOpts(cur){
 }
 function pendCat(row,v){
   const x=PEND.find(y=>y.row===row);
-  if(x)x.cat=v;
+  if(!x)return;
+  x.cat=v;
+  const el=document.getElementById('pv'+row);
+  if(el)el.style.display=/🚗/.test(v)?'flex':'none';
 }
 function pendPay(row,v){
   const x=PEND.find(y=>y.row===row);
   if(x)x.card=v;
+}
+/* 待確認發票：汽車類要分 CX-60 還是機車 */
+function pendVeh(row,v){
+  const x=PEND.find(y=>y.row===row);
+  if(x)x.veh=v;
+  rPend();
 }
 /* 付款方式下拉 */
 function payOpts(cur){
@@ -2164,8 +2182,10 @@ async function pendDo(row,act){
   PEND.splice(i,1); rPend();                       // 先從畫面拿掉，不用等
   tst(act==='add'?`已加入 ${x.shop||''} ${F(x.amt)}`:'已忽略');
   try{
-    const j=await api({action:'pendDecide',row:row,act:act,cat:x.cat,
-      card:x.card||guessPay(x),year:String(yr)});
+    const q={action:'pendDecide',row:row,act:act,cat:x.cat,
+      card:x.card||guessPay(x),year:String(yr)};
+    if(/🚗/.test(x.cat)&&x.veh==='moto')q.moto='1';
+    const j=await api(q);
     if(j&&j.expenses){D.expenses=j.expenses;syncCats();saveCache();rAll();}
   }catch(e){ tst('沒成功，重新整理看看'); loadPend(true); }
 }

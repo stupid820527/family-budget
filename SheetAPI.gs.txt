@@ -2490,8 +2490,12 @@ function pendDecide(p) {
   const shop = String(v[3]).trim();
   const yr   = parseInt(p.year, 10) || YEAR;
 
+  // 汽車類要分 CX-60 還是機車，機車的品名加標記，養車頁才不會算進去
+  let desc = shop || '發票';
+  if (String(p.moto || '') === '1' && !/^🏍️/.test(desc)) desc = '🏍️ 機車 ' + desc;
+
   const res = addExpense({
-    date: date, cat: cat, desc: shop || '發票', amt: amt,
+    date: date, cat: cat, desc: desc, amt: amt,
     card: String(p.card || '載具'), item: String(v[2] || ''), year: yr,
     cid: 'inv' + String(v[0]).replace(/[^A-Za-z0-9]/g, '').slice(0, 20)
   });
