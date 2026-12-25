@@ -969,11 +969,16 @@ function readCardList() {
   }
   const fx = readFixed();
   for (let i = 0; i < fx.length; i++) seen[fx[i].card] = (seen[fx[i].card] || 0) + 1;
-  const DEF = ['現金', '國泰 CUBE', 'Richart 台新', '中國信託 老婆', '中國信託 老公',
-               '轉帳 台新', '轉帳 國泰', '轉帳 華南'];
+  const DEF = ['現金',
+               '國泰 CUBE', 'Costco 聯名卡', 'Richart 台新',
+               '中國信託 老婆', '三井 聯名卡 老婆', '中國信託 老公',
+               '轉帳 華南', '轉帳 台新', '轉帳 永豐大戶', '轉帳 元大'];
+  // 這些不要再出現在選單裡（舊資料還留著，只是不給新選）
+  const HIDE = ['載具', '信用卡', '轉帳 國泰', '轉帳-永豐大戶'];
   const out = DEF.slice();
-  const extra = Object.keys(seen).filter(function (c) { return DEF.indexOf(c) < 0; })
-    .sort(function (a, b) { return seen[b] - seen[a]; });
+  const extra = Object.keys(seen).filter(function (c) {
+    return DEF.indexOf(c) < 0 && HIDE.indexOf(c) < 0;
+  }).sort(function (a, b) { return seen[b] - seen[a]; });
   return out.concat(extra);
 }
 
