@@ -181,7 +181,11 @@ function parseNotify(txt) {
   if (!t) return { err: '通知是空的' };
 
   // 不是消費的就跳過，免得把繳款、回饋也記成支出
-  if (/退款|刷退|取消交易|交易取消|繳款成功|已繳款|帳單金額|回饋|點數|中獎|驗證碼|OTP/.test(t)) {
+  if (/退款|刷退|取消交易|交易取消|繳款成功|已繳款|帳單金額|回饋|點數|中獎|驗證碼|OTP/.test(t) ||
+      // 帳單、繳款、到期提醒：這些是通知你「要去繳」，不是你花了錢
+      /繳款日|應繳|最低應繳|待繳|未繳|逾期|到期日|結帳日|倒數提醒|即將到期|繳費期限|提醒您繳|帳單已出|電子帳單/.test(t) ||
+      // 額度、餘額、對帳單之類的告知
+      /可用額度|信用額度|餘額不足|對帳單|月結單|分期優惠|帳戶餘額/.test(t)) {
     return { skip: true, why: '這則不是消費通知' };
   }
 
@@ -233,7 +237,8 @@ function parseNotify(txt) {
   if (!looksCard) {
     return { weak: true, amt: amt, shop: shop, cat: cat, raw: t };
   }
-  return { amt: amt, shop: shop, cat: cat, card: ci.card || '信用卡', multi: ci.multi };
+  return { amt: amt, shop: shop, cat: cat, card: ci.card || '信用卡',
+           multi: ci.multi, raw: t };
 }
 
 // 同一筆消費的第二、三則通知如果帶了真店名，就把店名補到已經寫好的那一列，
@@ -247,7 +252,7 @@ function fillShopLater(cid, shop) {
     const sh = sheetFor(SH_EXPENSE);
     if (!sh) return false;
     const cur = String(sh.getRange(rw, 3).getValue() || '').trim();
-    if (cur && cur !== '刷卡') return false;        // 已經有像樣的店名就不覆蓋
+    if (cur && cur !== '刷卡' && cur.indexOf('❓') !== 0) return false;  // 已經有像樣的店名就不覆蓋
     sh.getRange(rw, 3).setValue(shop);
     SpreadsheetApp.flush();
     bustCacheFast();
@@ -280,7 +285,8 @@ function notifyAdd(p) {
   const res = addExpense({
     date: mm + '/' + dd,
     cat:  r.cat,
-    desc: r.shop || '刷卡',
+    // 認不出店名時，把通知原文留下來，不然事後完全查不出是什麼
+    desc: r.shop || ('❓ ' + String(r.raw || '').replace(/\s+/g, ' ').trim().slice(0, 60)) || '刷卡',
     amt:  r.amt,
     card: r.card,
     item: hh + ':' + mi,
