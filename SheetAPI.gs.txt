@@ -368,7 +368,10 @@ function route(e) {
     if (action === 'initExtras') return json(initExtras());
     if (action === 'editExpense') return json(editExpense(p));
     if (action === 'setPaid')     return json(setPaid(p));
-    if (action === 'notify')      return json(notifyAdd(p));
+    // 捷徑自動記帳已停用（誤判太多，2026/12 關閉）。
+    // notifyAdd / parseNotify / pendFromNotify 都還留著，想開回來只要把下面這行刪掉。
+    if (action === 'notify')      return json({ ok: true, skipped: true,
+                                                msg: '捷徑自動記帳已停用' });
     if (action === 'invFetch')    return json(invFetch(p));
     if (action === 'setPlan')     return json(planSet(p));
     if (action === 'pending')     return json(readPending());
