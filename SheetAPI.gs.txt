@@ -1401,6 +1401,10 @@ function addExpense(p) {
   if (String(sh.getRange(2, 8).getValue()).trim() !== '里程') {
     sh.getRange(2, 8, 1, 2).setValues([['里程', '公升']]).setFontWeight('bold');
   }
+  // C 欄（品名）設成文字：像「7-11」這種會被試算表當成日期
+  if (sh.getRange(3, 3).getNumberFormat() !== '@') {
+    sh.getRange(3, 3, Math.max(1, sh.getMaxRows() - 2), 1).setNumberFormat('@');
+  }
   SpreadsheetApp.flush();
   bustCacheFast();
   return { ok: true, row: pos, expenses: allExpenses() };
@@ -2263,9 +2267,14 @@ function pendSheet() {
     sh.getRange(1, 1, 1, PEND_HEAD.length).setValues([PEND_HEAD])
       .setFontWeight('bold').setBackground('#EAF3FB');
     sh.setFrozenRows(1);
-    sh.getRange('A:A').setNumberFormat('@');
-    sh.getRange('B:C').setNumberFormat('@');
+    sh.getRange('A:D').setNumberFormat('@');     // 店名也要，不然 7-11 會變成日期
+    sh.getRange('F:J').setNumberFormat('@');
     sh.setColumnWidth(4, 200); sh.setColumnWidth(7, 320); sh.setColumnWidth(10, 220);
+  }
+  // 舊表補設定（店名、品項那幾欄以前沒設成文字）
+  if (sh.getRange('D2').getNumberFormat() !== '@') {
+    sh.getRange('A:D').setNumberFormat('@');
+    sh.getRange('F:J').setNumberFormat('@');
   }
   return sh;
 }

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#EDF5FC">
-<meta name="app-version" content="2026.12.30-a">
+<meta name="app-version" content="2027.01.02-a">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -1003,7 +1003,12 @@ const LSY='famBudgetYear';
 let terms=1,pick2=null,pickCard='現金',editRow=0;
 const PAYS=['現金','國泰 CUBE','Richart 台新','中國信託 老婆','中國信託 老公',
             '轉帳 台新','轉帳 國泰','轉帳 華南'];
-let yr=parseInt(localStorage.getItem(LSY)||'',10)||new Date().getFullYear();
+// 記住的年度如果比今年舊（跨年了），自動跳到今年
+let yr=(function(){
+  const now=new Date().getFullYear();
+  const v=parseInt(localStorage.getItem(LSY)||'',10);
+  return (v&&v>=now)?v:now;
+})();
 
 const F=n=>'NT$'+Math.round(n).toLocaleString('zh-TW');
 const F2=n=>Math.round(n).toLocaleString('zh-TW');
